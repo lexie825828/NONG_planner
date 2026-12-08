@@ -6,6 +6,18 @@
 
 [下载 Android 最新版](https://github.com/lexie825828/NONG_planner/releases/latest) · [历史版本](https://github.com/lexie825828/NONG_planner/releases) · [更新记录](CHANGELOG.md) · [Android 使用与构建](android/README.md) · [测试说明](docs/TESTING.md)
 
+## v0.7.0 · 20261026 更新，20261208 上传
+
+原始正式 APK 构建完成于 **2026-10-26 23:34:12（北京时间）**；本次于 **2026-12-08** 同步源码与发布安装包。GitHub 发布时间是本次上传时间。
+
+- 取消右下角 AI 陪伴与计划入口累计的历史未处理数字，原建议仍可自行查看。
+- 每条含多张待确认卡片的 AI 回复增加“全部通过 / 选择部分通过”。支持全选、清空选择、展开编辑，再统一确认；未选项继续保留，不处理其他回复或旧会话。
+- 所选建议全部校验成功才一起保存；必要信息缺失、原记录已变化、重复确认时整批不写入。已保存卡片显示实际编辑后的内容。
+- 优化手机横向会话列表、隐私说明、输入区和计划卡片；按钮增加按下、处理中及成功反馈，尊重减少动态效果设置。
+- 39 项核心测试；原始 Android 16 虚拟手机与覆盖升级验证于 2026-10-26 完成。本次上传重新核对 23 个 APK 前端文件与源码一致、安装包 SHA-256 一致。
+
+[下载 v0.7.0](https://github.com/lexie825828/NONG_planner/releases/tag/v0.7.0) · [测试说明](docs/TESTING.md)
+
 ## 20261023 更新 · v0.6.0
 
 - 项目任务主列表展示中长期，短期行动折叠在对应项目或明确的中长期目标下；可直接拆解课时，周计划中的执行安排保留。
@@ -41,7 +53,7 @@
 
 ## Android 安装
 
-1. 从 [Releases](https://github.com/lexie825828/NONG_planner/releases/latest) 下载正式版 `Nong-Planner-0.6.0.apk`。
+1. 从 [Releases](https://github.com/lexie825828/NONG_planner/releases/latest) 下载正式版 `Nong-Planner-0.7.0.apk`。
 2. 在手机文件管理器中打开，按系统提示允许安装。
 3. 从旧版升级请直接覆盖安装，不要先卸载。升级前可在设置中导出备份。
 4. 需要日历或循环通知时，在设置中开启并授权；在系统日历中勾选“Nong Planner”日历。
@@ -84,17 +96,17 @@ npm start
 npm test
 ```
 
-35 项核心回归测试覆盖计划确认、同步冲突、AI 格式恢复、会话隔离、日期与日历逻辑。浏览器 UI 测试需自行安装 Playwright 和浏览器，详见 [测试说明](docs/TESTING.md)。
+39 项核心回归测试覆盖计划确认、同步冲突、AI 格式恢复、会话隔离、日期与日历逻辑。浏览器 UI 测试需自行安装 Playwright 和浏览器，详见 [测试说明](docs/TESTING.md)。
 
 Android 构建脚本为 `android/build.ps1`，需要 Windows、PowerShell 7、JDK 17+、Android Build Tools 35 与 SDK Platform 35。详见 [构建说明](android/README.md)。
 
 ## 20261026 历史版本补档
 
-[v0.5.0](https://github.com/lexie825828/NONG_planner/releases/tag/v0.5.0) 与 [v0.5.1](https://github.com/lexie825828/NONG_planner/releases/tag/v0.5.1) 原始正式安装包已补上传。它们的实际更新日期均为 **2026-10-22**，分别于北京时间20:18和20:38构建，详情见各发布页。2026-10-26是补上传日期；最新稳定版保持v0.6.0。
+[v0.5.0](https://github.com/lexie825828/NONG_planner/releases/tag/v0.5.0) 与 [v0.5.1](https://github.com/lexie825828/NONG_planner/releases/tag/v0.5.1) 原始正式安装包已补上传。它们的实际更新日期均为 **2026-10-22**，分别于北京时间20:18和20:38构建，详情见各发布页。2026-10-26是补上传日期；补档时的最新稳定版为v0.6.0；当前版本见顶部下载入口。
 
 ## 历史版本说明
 
-仓库导入了现存的 0.3.0、0.3.1、0.3.2、0.4.0、0.4.1 安装包及版本标签。**早期版本没有保留完整原始 Git 记录**：0.3.x / 0.4.0 标签下的 `public/` 从相应 APK 恢复，只包含当时的 Web 前端；没有伪造当时的完整原生与服务端源码。`main` 和 `v0.6.0` 提供当前完整可构建源码；`v0.4.1` 保留上次公开的完整源码。
+仓库导入了现存的 0.3.0、0.3.1、0.3.2、0.4.0、0.4.1 安装包及版本标签。**早期版本没有保留完整原始 Git 记录**：0.3.x / 0.4.0 标签下的 `public/` 从相应 APK 恢复，只包含当时的 Web 前端；没有伪造当时的完整原生与服务端源码。`main` 和 `v0.7.0` 提供当前完整可构建源码；`v0.6.0` 保留此前完整源码；`v0.4.1` 保留上次公开的完整源码。
 
 0.3.0、0.3.1 存在已知 Android 启动问题，作为历史预发布归档，不建议日常安装。请优先使用最新稳定版。
 

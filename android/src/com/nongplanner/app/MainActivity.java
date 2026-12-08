@@ -103,7 +103,7 @@ public class MainActivity extends Activity {
   synchronized void recordLoadError(String message){if(loadDiagnostics.length()<6000)loadDiagnostics+=message+"\n";}
   String diagnostics(){
     android.content.pm.PackageInfo engine=WebView.getCurrentWebViewPackage();
-    return "Nong Planner 0.6.0\nAndroid "+Build.VERSION.RELEASE+" / API "+Build.VERSION.SDK_INT+"\n"+Build.MANUFACTURER+" "+Build.MODEL+"\nWebView: "+(engine==null?"unknown":engine.packageName+" "+engine.versionName)+"\n"+loadDiagnostics;
+    return "Nong Planner 0.7.0\nAndroid "+Build.VERSION.RELEASE+" / API "+Build.VERSION.SDK_INT+"\n"+Build.MANUFACTURER+" "+Build.MODEL+"\nWebView: "+(engine==null?"unknown":engine.packageName+" "+engine.versionName)+"\n"+loadDiagnostics;
   }
   void showLoadFailure(String title){
     if(diagnosticsShown||isFinishing()||pageReady)return;diagnosticsShown=true;
@@ -184,7 +184,7 @@ public class MainActivity extends Activity {
   JSONObject http(String endpoint,String method,JSONObject data,String key)throws Exception{return http(endpoint,method,data,key,"");}
   JSONObject http(String endpoint,String method,JSONObject data,String key,String session)throws Exception{
     validateUrl(endpoint);HttpURLConnection connection=(HttpURLConnection)new URL(endpoint).openConnection();
-    try{connection.setInstanceFollowRedirects(false);connection.setConnectTimeout(15000);connection.setReadTimeout(90000);connection.setRequestMethod(method);connection.setRequestProperty("Accept","application/json");connection.setRequestProperty("User-Agent","NongPlanner/0.6.0");if(!session.isEmpty())connection.setRequestProperty("x-opencode-session",session.replaceAll("[^a-zA-Z0-9_.:-]","_"));if(!key.isEmpty())connection.setRequestProperty("Authorization","Bearer "+key);
+    try{connection.setInstanceFollowRedirects(false);connection.setConnectTimeout(15000);connection.setReadTimeout(90000);connection.setRequestMethod(method);connection.setRequestProperty("Accept","application/json");connection.setRequestProperty("User-Agent","NongPlanner/0.7.0");if(!session.isEmpty())connection.setRequestProperty("x-opencode-session",session.replaceAll("[^a-zA-Z0-9_.:-]","_"));if(!key.isEmpty())connection.setRequestProperty("Authorization","Bearer "+key);
       if(data!=null){connection.setDoOutput(true);connection.setRequestProperty("Content-Type","application/json; charset=utf-8");try(OutputStream out=connection.getOutputStream()){out.write(data.toString().getBytes(StandardCharsets.UTF_8));}}
       int code=connection.getResponseCode();if(code<200||code>=300){String detail="服务返回 "+code+"，请检查地址、密钥、模型与服务是否开启";if(connection.getErrorStream()!=null)try(InputStream in=connection.getErrorStream()){JSONObject err=new JSONObject(read(in));detail=err.optString("message",err.optString("error",detail));}catch(Exception ignored){}return new JSONObject().put("nativeStatus",code>=400?code:502).put("error",detail);}
       try(InputStream in=connection.getInputStream()){return new JSONObject(read(in));}

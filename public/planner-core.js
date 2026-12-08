@@ -7,7 +7,7 @@ export function habitDue(h){
  return d.toISOString().slice(0,10);
 }
 export const dueHabits=(habits,date)=>habits.filter(h=>{const due=habitDue(h);return due&&due<=date&&!(h.days||[]).includes(date);});
-export function aiHeaders(sessionId){return {'User-Agent':'NongPlanner/0.6.0','x-opencode-session':String(sessionId||'nong-default').replace(/[^a-zA-Z0-9_.:-]/g,'_').slice(0,128)};}
+export function aiHeaders(sessionId){return {'User-Agent':'NongPlanner/0.7.0','x-opencode-session':String(sessionId||'nong-default').replace(/[^a-zA-Z0-9_.:-]/g,'_').slice(0,128)};}
 export const addDays=(date,count)=>{const d=new Date(date+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+count);return d.toISOString().slice(0,10);};
 export const weekStart=date=>addDays(date,-(new Date(date+'T12:00:00Z').getUTCDay()+6)%7);
 export const PLAN_TYPES={short:'短期行动 · 周计划',medium:'中期目标 · 超过一周',long:'长期目标'};

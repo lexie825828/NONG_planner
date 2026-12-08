@@ -1,4 +1,12 @@
-# Nong Planner Android 0.6.0
+# Nong Planner Android 0.7.0
+
+## 0.7.0 AI 批量确认
+
+原始构建：2026-10-26 23:34:12（北京时间）；上传日期：2026-12-08。正式安装包见 [v0.7.0 Release](https://github.com/lexie825828/NONG_planner/releases/tag/v0.7.0)，versionCode 11，沿用原签名，可覆盖安装。
+
+移除右下角AI入口的累计未处理数字。当前一条回复中可全部通过或仅选择部分建议，展开编辑后统一确认；所选内容有错误或冲突时整批不写入。手机会话列表、隐私说明、输入区及按钮反馈同步优化。
+
+原始39项核心回归、浏览器回归、Android 16虚拟手机专项与正式升级比较通过，详见[测试说明](../docs/TESTING.md)。
 
 ## 0.6.0 目标折叠与今日总览
 
@@ -73,7 +81,7 @@ OPPO PKT110 / Android 16 / WebView 155 的真机诊断显示，0.3.1 的内存�
 
 ## 安装包
 
-`output/android/Nong-Planner-0.6.0.apk` 是已签名的独立 Android 安装包，最低 Android 8.0（API 26），目标 Android 15（API 35），不依赖特定 CPU 架构。需要保持 Android System WebView / Chrome 更新，以支持现代 JavaScript 功能。签名为项目个人证书，供直接安装使用，尚未提交应用商店。
+`output/android/Nong-Planner-0.7.0.apk` 是已签名的独立 Android 安装包，最低 Android 8.0（API 26），目标 Android 15（API 35），不依赖特定 CPU 架构。需要保持 Android System WebView / Chrome 更新，以支持现代 JavaScript 功能。签名为项目个人证书，供直接安装使用，尚未提交应用商店。
 
 把 APK 传到手机，在文件管理器中点击安装；按系统提示允许该文件管理器“安装未知应用”。无需开启开发者模式。安装后桌面名称为 **Nong Planner**。
 
