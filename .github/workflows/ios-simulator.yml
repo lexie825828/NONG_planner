@@ -1,0 +1,41 @@
+name: iPad simulator and unsigned test build
+
+on:
+  push:
+    branches: [ios-simulator-test]
+
+permissions:
+  contents: read
+
+jobs:
+  ipad:
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Test startup and local storage on an iPad simulator
+        run: python3 ios/simulator_check.py
+        env:
+          NONG_RUNNER_KIND: ${{ runner.environment }}
+      - name: Save iPad simulator screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: Nong-Planner-iPad-simulator
+          path: output/ios/simulator/
+          if-no-files-found: warn
+          retention-days: 3
+      - name: Build for a physical iPad without Apple credentials
+        run: python3 ios/build_ipa.py
+      - name: Save IPA and SHA-256 checksum
+        uses: actions/upload-artifact@v7
+        with:
+          name: Nong-Planner-iPad-unsigned
+          path: |
+            output/ios/unsigned/*.ipa
+            output/ios/unsigned/*.ipa.sha256
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 3
