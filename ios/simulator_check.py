@@ -63,6 +63,7 @@ def exercise(udid, app, target):
             raise RuntimeError('No ready signal: '+phase)
         if marker.read_text()!='ok':
             raise RuntimeError(marker.read_text()[:700])
+        subprocess.run(['xcrun','swift',str(IOS/'check_screenshot.swift'),str(shot)],check=True,timeout=120)
         if phase!='preview' and (not saved_preferences(file) or not any(
                 t.get('title')=='Nong Planner 2024' for t in json.loads(file.read_text())['state']['tasks'])):
             raise RuntimeError('Missing saved record: '+phase)
@@ -104,13 +105,25 @@ def main():
     device = choices[0]
     udid = device['udid']
     print('Selected simulator:',device['name'],flush=True)
-    (ART/'model.txt').write_text(device['name']+'\n')
+    runtime=next(k for k,v in json.loads(sim('list','devices','available','-j'))['devices'].items()
+                 if any(d['udid']==udid for d in v))
+    (ART/'model.txt').write_text(device['name']+'\n'+runtime+'\n')
     with tempfile.TemporaryDirectory(prefix='nong-sim-') as derived:
         try:
             sim('bootstatus',udid,'-b',timeout=480)
-            for target in ['xcode','swiftpm']:
-                app=build(udid,target,Path(derived)/target)
-                exercise(udid,app,target)
+            failures=[]
+            for target in ['swiftpm','xcode']:
+                try:
+                    app=build(udid,target,Path(derived)/target)
+                    exercise(udid,app,target)
+                except Exception as error:
+                    failures.append(target)
+                    print(target,'check failed:',str(error)[:900],flush=True)
+                    subprocess.run(['xcrun','simctl','io',udid,'screenshot',str(ART/(target+'-failure.png'))],timeout=30,check=False)
+                    if target=='swiftpm':
+                        subprocess.run(['xcrun','simctl','uninstall',udid,'com.lexie825828.nongplanner'],timeout=60,check=False)
+            if failures:
+                raise RuntimeError('Failed targets: '+','.join(failures))
         except Exception:
             subprocess.run(['xcrun','simctl','io',udid,'screenshot',str(ART/'failure.png')],timeout=30,check=False)
             raise
