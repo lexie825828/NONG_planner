@@ -27,7 +27,7 @@ def available_devices(groups):
             name = device['name']
             if not name.startswith('iPad') or not device.get('isAvailable'):
                 continue
-            choices.append((('M4' in name, 'Pro' in name, int(found[1]), int(found[2]), '11-inch' in name),device))
+            choices.append((('Pro' in name, 'M4' in name, int(found[1]), int(found[2]), '11-inch' in name),device))
     return [d for _, d in sorted(choices, key=lambda x:x[0], reverse=True)]
 
 
@@ -46,11 +46,13 @@ def exercise(udid, app, target):
     file = data/'Library/Application Support/planner.json'
     if file.exists():
         raise RuntimeError('Not a fresh installation')
-    for phase in ['preview','first','relaunch']:
+    for phase in ['first','relaunch','preview']:
         marker = data / 'Library/Caches' / ('nong-'+phase+'.txt')
         env = dict(os.environ, SIMCTL_CHILD_NONG_SMOKE=phase)
+        # Launch the preview view with our own flag. Setting Xcode's host flag
+        # on an ordinary app can cause SwiftUI to wait for a missing preview host.
         if phase=='preview':
-            env['SIMCTL_CHILD_XCODE_RUNNING_FOR_PREVIEWS']='1'
+            original=file.read_bytes()
         subprocess.run(['xcrun','simctl','launch',udid,bundle],check=True,env=env,timeout=100)
         for _ in range(85):
             if marker.exists():
@@ -60,6 +62,9 @@ def exercise(udid, app, target):
         shot=ART/(target+'-'+phase+'.png')
         sim('io',udid,'screenshot',str(shot))
         if not marker.exists():
+            print('app data:',file.exists(),flush=True)
+            subprocess.run(['xcrun','simctl','spawn',udid,'log','show','--last','3m','--style','compact',
+                '--predicate','process CONTAINS[c] "Nong" AND (messageType == error OR messageType == fault)'],timeout=40,check=False)
             raise RuntimeError('No ready signal: '+phase)
         if marker.read_text()!='ok':
             raise RuntimeError(marker.read_text()[:700])
@@ -69,13 +74,8 @@ def exercise(udid, app, target):
             raise RuntimeError('Missing saved record: '+phase)
         sim('terminate',udid,bundle)
         print(target,phase,'passed',flush=True)
-        if phase=='preview':
-            sim('uninstall',udid,bundle)
-            sim('install',udid,str(app))
-            data=Path(sim('get_app_container',udid,bundle,'data'))
-            file=data/'Library/Application Support/planner.json'
-            if file.exists():
-                raise RuntimeError('Preview state leaked into app')
+        if phase=='preview' and file.read_bytes()!=original:
+            raise RuntimeError('Preview modified app data')
     sim('uninstall',udid,bundle)
 
 
@@ -104,9 +104,15 @@ def main():
         raise SystemExit('No compatible iPad simulator on this runner. Check Xcode runtimes.')
     device = choices[0]
     udid = device['udid']
-    print('Selected simulator:',device['name'],flush=True)
     runtime=next(k for k,v in json.loads(sim('list','devices','available','-j'))['devices'].items()
                  if any(d['udid']==udid for d in v))
+    if not ('Pro' in device['name'] and 'M4' in device['name']):
+        models=json.loads(sim('list','devicetypes','-j'))['devicetypes']
+        pro=next((m for m in models if 'iPad Pro 11-inch (M4)' in m['name']),None)
+        if pro:
+            udid=sim('create',pro['name'],pro['identifier'],runtime)
+            device=pro
+    print('Selected simulator:',device['name'],runtime,flush=True)
     (ART/'model.txt').write_text(device['name']+'\n'+runtime+'\n')
     with tempfile.TemporaryDirectory(prefix='nong-sim-') as derived:
         try:

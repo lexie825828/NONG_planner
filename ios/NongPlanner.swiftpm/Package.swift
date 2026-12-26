@@ -25,7 +25,7 @@ let package = Package(
             name: "AppModule",
             path: ".",
             exclude: ["Permissions.plist", "Web"],
-            resources: [.process("Assets.xcassets"), .copy("PrivacyInfo.xcprivacy")]
+            resources: [.copy("PrivacyInfo.xcprivacy")]
         )
     ]
 )

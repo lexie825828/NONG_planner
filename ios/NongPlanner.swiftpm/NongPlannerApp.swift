@@ -20,7 +20,12 @@ final class PlannerDelegate: NSObject, UIApplicationDelegate, UNUserNotification
         if !Self.preview { UNUserNotificationCenter.current().delegate = self }
         return true
     }
-    static let preview = ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
+    static var preview: Bool {
+        #if targetEnvironment(simulator)
+        if ProcessInfo.processInfo.environment["NONG_SMOKE"] == "preview" { return true }
+        #endif
+        return ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
+    }
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         completionHandler([.banner, .sound])
@@ -33,13 +38,26 @@ final class PlannerDelegate: NSObject, UIApplicationDelegate, UNUserNotification
     }
 }
 struct PlannerView: UIViewControllerRepresentable {
-    func makeUIViewController(context: Context) -> PlannerController { PlannerController() }
+    var preview = PlannerDelegate.preview
+    func makeUIViewController(context: Context) -> PlannerController {
+        let controller = PlannerController()
+        controller.preview = preview
+        return controller
+    }
     func updateUIViewController(_ uiViewController: PlannerController, context: Context) {}
     static func dismantleUIViewController(_ uiViewController: PlannerController, coordinator: ()) { uiViewController.detach() }
 }
 
+struct PlannerView_Previews: PreviewProvider {
+    static var previews: some View {
+        PlannerView(preview: true).frame(maxWidth: .infinity, maxHeight: .infinity)
+            .ignoresSafeArea(.container).preferredColorScheme(.light)
+    }
+}
+
 @MainActor
 final class PlannerController: UIViewController, WKScriptMessageHandlerWithReply, WKNavigationDelegate, WKUIDelegate, UIDocumentPickerDelegate {
+    var preview = false
     private let store = PlannerStore()
     private let device = DevicePlanner()
     private let prefs = UserDefaults.standard
@@ -143,12 +161,12 @@ final class PlannerController: UIViewController, WKScriptMessageHandlerWithReply
         decisionHandler(allowed ? .allow : .cancel)
     }
     @objc private func resume() {
-        guard ready else { return }
+        guard ready, !preview else { return }
         browser.evaluateJavaScript("window.dispatchEvent(new Event('nong-resume'))", completionHandler: nil)
         route()
     }
     @objc private func route() {
-        guard ready, let target = prefs.string(forKey: "route") else { return }
+        guard ready, !preview, let target = prefs.string(forKey: "route") else { return }
         prefs.removeObject(forKey: "route")
         let command = target == "life" ? "document.querySelector('.nav-item[data-page=life]').click()" : "window.dispatchEvent(new Event('nong-open-review'))"
         browser.evaluateJavaScript(command, completionHandler: nil)
@@ -175,7 +193,7 @@ final class PlannerController: UIViewController, WKScriptMessageHandlerWithReply
         }
     }
     private func handle(_ action: String, _ data: Object) async throws -> Object {
-        if PlannerDelegate.preview {
+        if preview {
             switch action {
             case "connect", "resolve", "export": throw PlannerError("请在运行模式中使用此功能")
             case "theme", "zoom", "feedback": return ["ok":true]
@@ -190,7 +208,7 @@ final class PlannerController: UIViewController, WKScriptMessageHandlerWithReply
         }
         switch action {
         case "startup":
-            if PlannerDelegate.preview {
+            if preview {
                 return ["status":Object(), "snapshot":["state":PlannerStore.empty,"revision":0,"dirty":false] as Object]
             }
             let remote = try store.connection()
@@ -198,17 +216,17 @@ final class PlannerController: UIViewController, WKScriptMessageHandlerWithReply
                                   "calendar":false, "notifications":false, "notificationPermission":false]
             return ["status":status, "snapshot":try store.snapshot(),
                     "theme":prefs.dictionary(forKey:"theme") ?? [:],"zoom":prefs.string(forKey:"zoom") ?? ""]
-        case "snapshot": if !PlannerDelegate.preview { try store.save(data) }
+        case "snapshot": if !preview { try store.save(data) }
         case "api": return try await store.api(data)
         case "connect":
             try await store.pair(data)
             return try await device.status("status", store: store)
         case "resolve": try store.resolve()
         case "calendar", "habits", "reviews", "status":
-            if PlannerDelegate.preview { return [:] }
+            if preview { return [:] }
             return try await device.status(action, store: store)
         case "planner":
-            if ready && !PlannerDelegate.preview { device.update(data) { [weak self] text in self?.report(text) } }
+            if ready && !preview { device.update(data) { [weak self] text in self?.report(text) } }
         case "theme":
             if let theme = data as? [String:String] { prefs.set(theme, forKey: "theme") }
         case "zoom": prefs.set(data.str("zoom"), forKey: "zoom")
@@ -222,7 +240,7 @@ final class PlannerController: UIViewController, WKScriptMessageHandlerWithReply
             ready = true
             browser.alpha = 1
             notice.isHidden = true
-            if !PlannerDelegate.preview { resume() }
+            resume()
             #if targetEnvironment(simulator)
             if let phase = ProcessInfo.processInfo.environment["NONG_SMOKE"], ["first","relaunch","preview"].contains(phase) {
                 runUITest(phase)
