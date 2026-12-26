@@ -285,6 +285,11 @@ async function prepareIOS() {
   };
 }
 function showFailure(error) {
+  window.webkit.messageHandlers.nong.postMessage(JSON.stringify({
+    action: "startupFailure",
+    body: { message: "\u65E0\u6CD5\u6253\u5F00\u672C\u673A\u8BA1\u5212\u672C\u3002" + String(error.message || error).slice(0, 180) }
+  })).catch(() => {
+  });
   const root = document.getElementById("app");
   root.textContent = "";
   const panel = document.createElement("section");

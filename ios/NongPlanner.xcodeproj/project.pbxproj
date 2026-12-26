@@ -8,6 +8,8 @@
 		E000000000000000000000C8 = {isa = PBXBuildFile; fileRef = E00000000000000000000064; };
 		E00000000000000000000065 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlannerStore.swift; sourceTree = "<group>"; };
 		E000000000000000000000C9 = {isa = PBXBuildFile; fileRef = E00000000000000000000065; };
+		E0000000000000000000006A = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlannerPage.swift; sourceTree = "<group>"; };
+		E000000000000000000000CE = {isa = PBXBuildFile; fileRef = E0000000000000000000006A; };
 		E00000000000000000000066 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevicePlanner.swift; sourceTree = "<group>"; };
 		E000000000000000000000CA = {isa = PBXBuildFile; fileRef = E00000000000000000000066; };
 		E00000000000000000000067 = {isa = PBXFileReference; lastKnownFileType = folder; path = Web; sourceTree = "<group>"; };
@@ -19,11 +21,11 @@
 		E00000000000000000000001 = {isa = PBXProject; attributes = { BuildIndependentTargetsInParallel = YES; LastSwiftUpdateCheck = 1600; LastUpgradeCheck = 1600; TargetAttributes = { E00000000000000000000002 = {CreatedOnToolsVersion = 16.0; ProvisioningStyle = Automatic; }; }; }; buildConfigurationList = E00000000000000000000014; compatibilityVersion = "Xcode 14.0"; developmentRegion = zh-Hans; hasScannedForEncodings = 0; knownRegions = (en, Base, "zh-Hans",); mainGroup = E00000000000000000000003; productRefGroup = E00000000000000000000005; projectDirPath = ""; projectRoot = ""; targets = (E00000000000000000000002, ); };
 		E00000000000000000000002 = {isa = PBXNativeTarget; buildConfigurationList = E00000000000000000000015; buildPhases = (E0000000000000000000000A, E0000000000000000000000B, E0000000000000000000000C, ); buildRules = (); dependencies = (); name = NongPlanner; productName = NongPlanner; productReference = E00000000000000000000006; productType = "com.apple.product-type.application"; };
 		E00000000000000000000003 = {isa = PBXGroup; children = (E00000000000000000000004, E00000000000000000000007, E00000000000000000000005, ); sourceTree = "<group>"; };
-		E00000000000000000000004 = {isa = PBXGroup; children = (E00000000000000000000064, E00000000000000000000065, E00000000000000000000066, E00000000000000000000067, E00000000000000000000068, E00000000000000000000069, ); path = NongPlanner.swiftpm; sourceTree = "<group>"; };
+		E00000000000000000000004 = {isa = PBXGroup; children = (E00000000000000000000064, E00000000000000000000065, E00000000000000000000066, E0000000000000000000006A, E00000000000000000000067, E00000000000000000000068, E00000000000000000000069, ); path = NongPlanner.swiftpm; sourceTree = "<group>"; };
 		E00000000000000000000005 = {isa = PBXGroup; children = (E00000000000000000000006, ); name = Products; sourceTree = "<group>"; };
 		E00000000000000000000006 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = NongPlanner.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		E00000000000000000000007 = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
-		E0000000000000000000000A = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (E000000000000000000000C8, E000000000000000000000C9, E000000000000000000000CA, ); runOnlyForDeploymentPostprocessing = 0; };
+		E0000000000000000000000A = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (E000000000000000000000C8, E000000000000000000000C9, E000000000000000000000CA, E000000000000000000000CE, ); runOnlyForDeploymentPostprocessing = 0; };
 		E0000000000000000000000B = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 		E0000000000000000000000C = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (E000000000000000000000CB, E000000000000000000000CC, E000000000000000000000CD, ); runOnlyForDeploymentPostprocessing = 0; };
 		E00000000000000000000014 = {isa = XCConfigurationList; buildConfigurations = (E0000000000000000000001E, E0000000000000000000001F, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };

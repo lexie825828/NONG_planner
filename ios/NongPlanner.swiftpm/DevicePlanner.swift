@@ -4,8 +4,8 @@ import UserNotifications
 
 @MainActor
 final class DevicePlanner {
-    private let events = EKEventStore()
-    private let center = UNUserNotificationCenter.current()
+    private lazy var events = EKEventStore()
+    private lazy var center = UNUserNotificationCenter.current()
     private let prefs = UserDefaults.standard
     private var scheduled: Task<Void, Never>?
     private let dateParser: DateFormatter = {

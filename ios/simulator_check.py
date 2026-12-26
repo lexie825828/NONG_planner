@@ -39,6 +39,61 @@ def saved_preferences(file):
         return False
 
 
+def exercise(udid, app, target):
+    bundle = plistlib.loads((app/'Info.plist').read_bytes())['CFBundleIdentifier']
+    sim('install',udid,str(app))
+    data = Path(sim('get_app_container',udid,bundle,'data'))
+    file = data/'Library/Application Support/planner.json'
+    if file.exists():
+        raise RuntimeError('Not a fresh installation')
+    for phase in ['preview','first','relaunch']:
+        marker = data / 'Library/Caches' / ('nong-'+phase+'.txt')
+        env = dict(os.environ, SIMCTL_CHILD_NONG_SMOKE=phase)
+        if phase=='preview':
+            env['SIMCTL_CHILD_XCODE_RUNNING_FOR_PREVIEWS']='1'
+        subprocess.run(['xcrun','simctl','launch',udid,bundle],check=True,env=env,timeout=100)
+        for _ in range(85):
+            if marker.exists():
+                break
+            time.sleep(1)
+        time.sleep(2)
+        shot=ART/(target+'-'+phase+'.png')
+        sim('io',udid,'screenshot',str(shot))
+        if not marker.exists():
+            raise RuntimeError('No ready signal: '+phase)
+        if marker.read_text()!='ok':
+            raise RuntimeError(marker.read_text()[:700])
+        if phase!='preview' and (not saved_preferences(file) or not any(
+                t.get('title')=='Nong Planner 2024' for t in json.loads(file.read_text())['state']['tasks'])):
+            raise RuntimeError('Missing saved record: '+phase)
+        sim('terminate',udid,bundle)
+        print(target,phase,'passed',flush=True)
+        if phase=='preview':
+            sim('uninstall',udid,bundle)
+            sim('install',udid,str(app))
+            data=Path(sim('get_app_container',udid,bundle,'data'))
+            file=data/'Library/Application Support/planner.json'
+            if file.exists():
+                raise RuntimeError('Preview state leaked into app')
+    sim('uninstall',udid,bundle)
+
+
+def build(udid,target,derived):
+    cwd=IOS
+    args=['-project','NongPlanner.xcodeproj','-scheme','NongPlanner']
+    if target=='swiftpm':
+        cwd=IOS/'NongPlanner.swiftpm'
+        listing=subprocess.check_output(['xcodebuild','-list','-json'],cwd=cwd,text=True,timeout=160)
+        print(listing[:1200],flush=True)
+        info=json.loads(listing)
+        names=next(v['schemes'] for v in info.values() if isinstance(v,dict) and v.get('schemes'))
+        args=['-scheme',next((n for n in names if n=='Nong Planner'),names[0])]
+    subprocess.run(['xcodebuild',*args,'-configuration','Debug','-sdk','iphonesimulator',
+                    '-destination','id='+udid,'-derivedDataPath',str(derived),'build'],
+                    cwd=cwd,check=True,timeout=780)
+    return next((derived/'Build/Products/Debug-iphonesimulator').glob('*.app'))
+
+
 def main():
     if sys.platform != 'darwin' or os.environ.get('NONG_RUNNER_KIND') != 'github-hosted':
         raise SystemExit('Use an ephemeral GitHub-hosted Mac. This test expects a fresh simulator.')
@@ -51,36 +106,11 @@ def main():
     print('Selected simulator:',device['name'],flush=True)
     (ART/'model.txt').write_text(device['name']+'\n')
     with tempfile.TemporaryDirectory(prefix='nong-sim-') as derived:
-        subprocess.run(['xcodebuild','-project','NongPlanner.xcodeproj','-scheme','NongPlanner',
-                        '-configuration','Debug','-sdk','iphonesimulator','-destination','id='+udid,
-                        '-derivedDataPath',derived,'build'],
-                        cwd=IOS,check=True,timeout=780)
-        app = Path(derived)/'Build/Products/Debug-iphonesimulator/NongPlanner.app'
-        bundle = plistlib.loads((app/'Info.plist').read_bytes())['CFBundleIdentifier']
         try:
-            sim('bootstatus',udid,'-b',timeout=240)
-            sim('install',udid,str(app))
-            data = Path(sim('get_app_container',udid,bundle,'data'))
-            file = data/'Library/Application Support/planner.json'
-            if file.exists():
-                raise RuntimeError('Expected a new simulator without previous records.')
-            sim('launch',udid,bundle)
-            for _ in range(75):
-                if saved_preferences(file):
-                    break
-                time.sleep(1)
-            else:
-                raise RuntimeError('WebView did not persist initial planner preferences within 75 s.')
-            time.sleep(2)
-            sim('io',udid,'screenshot',str(ART/'first-launch.png'))
-            sim('terminate',udid,bundle)
-            sim('launch',udid,bundle)
-            time.sleep(6)
-            sim('io',udid,'screenshot',str(ART/'relaunch.png'))
-            sim('terminate',udid,bundle)
-            if not saved_preferences(file):
-                raise RuntimeError('Missing local preferences after relaunch.')
-            print('Simulator started twice and the initial preferences persisted.')
+            sim('bootstatus',udid,'-b',timeout=480)
+            for target in ['xcode','swiftpm']:
+                app=build(udid,target,Path(derived)/target)
+                exercise(udid,app,target)
         except Exception:
             subprocess.run(['xcrun','simctl','io',udid,'screenshot',str(ART/'failure.png')],timeout=30,check=False)
             raise

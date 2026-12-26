@@ -24,8 +24,8 @@ let package = Package(
         .executableTarget(
             name: "AppModule",
             path: ".",
-            exclude: ["Permissions.plist"],
-            resources: [.copy("Web"), .process("Assets.xcassets"), .copy("PrivacyInfo.xcprivacy")]
+            exclude: ["Permissions.plist", "Web"],
+            resources: [.process("Assets.xcassets"), .copy("PrivacyInfo.xcprivacy")]
         )
     ]
 )

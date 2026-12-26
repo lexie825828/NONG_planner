@@ -8,7 +8,8 @@ struct NongPlannerApp: App {
     @UIApplicationDelegateAdaptor(PlannerDelegate.self) var delegate
     var body: some Scene {
         WindowGroup {
-            PlannerView().ignoresSafeArea(.container)
+            PlannerView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                .ignoresSafeArea(.container).preferredColorScheme(.light)
         }
     }
 }
@@ -16,9 +17,10 @@ struct NongPlannerApp: App {
 final class PlannerDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     static let route = Notification.Name("NongOpenReview")
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
-        UNUserNotificationCenter.current().delegate = self
+        if !Self.preview { UNUserNotificationCenter.current().delegate = self }
         return true
     }
+    static let preview = ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         completionHandler([.banner, .sound])
@@ -45,16 +47,14 @@ final class PlannerController: UIViewController, WKScriptMessageHandlerWithReply
     private var ready = false
     private var exporting: CheckedContinuation<Bool,Never>?
     private var temporary: URL?
-    private var page: URL? {
-        #if SWIFT_PACKAGE
-        let bundle = Bundle.module
-        #else
-        let bundle = Bundle.main
-        #endif
-        return bundle.url(forResource: "index", withExtension: "html", subdirectory: "Web")
-    }
+    private let messageLabel = UILabel()
+    private let retry = UIButton(type: .system)
+    private let notice = UIStackView()
+    private var timeout: Task<Void, Never>?
+    private var loading: WKNavigation?
     override func viewDidLoad() {
         super.viewDidLoad()
+        view.backgroundColor = UIColor(red: 0.99, green: 0.98, blue: 0.95, alpha: 1)
         let config = WKWebViewConfiguration()
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "nong")
         browser = WKWebView(frame: .zero, configuration: config)
@@ -63,9 +63,24 @@ final class PlannerController: UIViewController, WKScriptMessageHandlerWithReply
         browser.scrollView.contentInsetAdjustmentBehavior = .never
         browser.scrollView.keyboardDismissMode = .interactive
         browser.allowsLinkPreview = false
+        browser.isOpaque = false
         browser.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(browser)
+        messageLabel.numberOfLines = 0
+        messageLabel.textColor = .darkGray
+        messageLabel.textAlignment = .center
+        retry.setTitle("重新打开", for: .normal)
+        retry.addTarget(self, action: #selector(loadPlanner), for: .touchUpInside)
+        notice.axis = .vertical
+        notice.spacing = 16
+        notice.addArrangedSubview(messageLabel)
+        notice.addArrangedSubview(retry)
+        notice.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(notice)
         NSLayoutConstraint.activate([
+            notice.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            notice.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            notice.widthAnchor.constraint(equalTo: view.widthAnchor, multiplier: 0.85),
             browser.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             browser.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             browser.topAnchor.constraint(equalTo: view.topAnchor),
@@ -76,20 +91,38 @@ final class PlannerController: UIViewController, WKScriptMessageHandlerWithReply
         loadPlanner()
     }
     func detach() {
+        timeout?.cancel()
         browser?.configuration.userContentController.removeScriptMessageHandler(forName: "nong", contentWorld: .page)
         NotificationCenter.default.removeObserver(self)
         finishExport(false)
     }
-    private func loadPlanner() {
+    @objc private func loadPlanner() {
+        timeout?.cancel()
         ready = false
-        guard let page = page else {
-            let label = UILabel(frame: view.bounds)
-            label.text = "未找到计划本资源，请检查 Web 文件夹。"
-            label.textAlignment = .center
-            view.addSubview(label)
-            return
+        notice.isHidden = false
+        retry.isHidden = true
+        messageLabel.text = "Nong Planner\n正在打开计划本…"
+        browser.alpha = 0
+        loading = browser.loadHTMLString(PlannerPage.html, baseURL: nil)
+        timeout = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 20_000_000_000)
+            guard !Task.isCancelled, let self = self, !self.ready else { return }
+            self.failure("页面启动超时，请重新打开。")
         }
-        browser.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
+    }
+    private func failure(_ text: String) {
+        timeout?.cancel()
+        ready = false
+        browser.alpha = 0
+        messageLabel.text = "Nong Planner\n" + text
+        notice.isHidden = false
+        retry.isHidden = false
+    }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        if navigation === loading { failure(error.localizedDescription) }
+    }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        if navigation === loading { failure(error.localizedDescription) }
     }
     func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
@@ -99,11 +132,14 @@ final class PlannerController: UIViewController, WKScriptMessageHandlerWithReply
         confirm.addAction(UIAlertAction(title: "删除", style: .destructive) { _ in completionHandler(true) })
         present(confirm, animated: true)
     }
-    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { loadPlanner() }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        if ready { loadPlanner() } else { failure("页面进程已停止。") }
+    }
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         let url = navigationAction.request.url
-        let allowed = navigationAction.targetFrame?.isMainFrame == true && url?.isFileURL == true && url?.standardizedFileURL.path == page?.path
+        let allowed = navigationAction.targetFrame?.isMainFrame == true &&
+            navigationAction.navigationType == .other && url?.absoluteString == "about:blank"
         decisionHandler(allowed ? .allow : .cancel)
     }
     @objc private func resume() {
@@ -123,8 +159,8 @@ final class PlannerController: UIViewController, WKScriptMessageHandlerWithReply
     }
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage,
                                replyHandler: @escaping (Any?, String?) -> Void) {
-        guard message.frameInfo.isMainFrame, message.webView === browser, let page = page,
-              browser.url?.standardizedFileURL.path == page.path, browser.url?.isFileURL == true,
+        guard message.frameInfo.isMainFrame, message.webView === browser,
+              browser.url?.absoluteString == "about:blank",
               let raw = message.body as? String else { replyHandler(nil, "无法验证本机页面"); return }
         Task { @MainActor in
             do {
@@ -139,19 +175,40 @@ final class PlannerController: UIViewController, WKScriptMessageHandlerWithReply
         }
     }
     private func handle(_ action: String, _ data: Object) async throws -> Object {
+        if PlannerDelegate.preview {
+            switch action {
+            case "connect", "resolve", "export": throw PlannerError("请在运行模式中使用此功能")
+            case "theme", "zoom", "feedback": return ["ok":true]
+            case "api":
+                switch data.str("path") {
+                case "/api/bootstrap": return ["token":"ios-local"]
+                case "/api/settings" where data.str("method") == "GET": return ["ai":Object()]
+                default: throw PlannerError("请在运行模式中使用此功能")
+                }
+            default: break
+            }
+        }
         switch action {
         case "startup":
-            let status = try await device.status("status", store: store)
+            if PlannerDelegate.preview {
+                return ["status":Object(), "snapshot":["state":PlannerStore.empty,"revision":0,"dirty":false] as Object]
+            }
+            let remote = try store.connection()
+            let status: Object = ["remote":remote.str("url"), "conflict":remote.flag("conflict"),
+                                  "calendar":false, "notifications":false, "notificationPermission":false]
             return ["status":status, "snapshot":try store.snapshot(),
                     "theme":prefs.dictionary(forKey:"theme") ?? [:],"zoom":prefs.string(forKey:"zoom") ?? ""]
-        case "snapshot": try store.save(data)
+        case "snapshot": if !PlannerDelegate.preview { try store.save(data) }
         case "api": return try await store.api(data)
         case "connect":
             try await store.pair(data)
             return try await device.status("status", store: store)
         case "resolve": try store.resolve()
-        case "calendar", "habits", "reviews", "status": return try await device.status(action, store: store)
-        case "planner": device.update(data) { [weak self] text in self?.report(text) }
+        case "calendar", "habits", "reviews", "status":
+            if PlannerDelegate.preview { return [:] }
+            return try await device.status(action, store: store)
+        case "planner":
+            if ready && !PlannerDelegate.preview { device.update(data) { [weak self] text in self?.report(text) } }
         case "theme":
             if let theme = data as? [String:String] { prefs.set(theme, forKey: "theme") }
         case "zoom": prefs.set(data.str("zoom"), forKey: "zoom")
@@ -159,11 +216,64 @@ final class PlannerController: UIViewController, WKScriptMessageHandlerWithReply
             if data.str("kind") == "complete" { UINotificationFeedbackGenerator().notificationOccurred(.success) }
             else { UISelectionFeedbackGenerator().selectionChanged() }
         case "export": try await export(data)
-        case "ready": ready = true; route()
+        case "startupFailure": failure(data.str("message"))
+        case "ready":
+            timeout?.cancel()
+            ready = true
+            browser.alpha = 1
+            notice.isHidden = true
+            if !PlannerDelegate.preview { resume() }
+            #if targetEnvironment(simulator)
+            if let phase = ProcessInfo.processInfo.environment["NONG_SMOKE"], ["first","relaunch","preview"].contains(phase) {
+                runUITest(phase)
+            }
+            #endif
         default: throw PlannerError("此功能暂不可用")
         }
         return ["ok":true]
     }
+    #if targetEnvironment(simulator)
+    private func runUITest(_ phase: String) {
+        let test = """
+        const sleep = ms => new Promise(r => setTimeout(r,ms));
+        const find = async (selector, text='') => {
+          for(let i=0;i<100;i++){
+            const el = [...document.querySelectorAll(selector)].find(e=>e.innerText.includes(text) && e.offsetWidth>0 && e.offsetHeight>0);
+            if(el) return el;
+            await sleep(100);
+          }
+          throw Error('Missing '+selector);
+        };
+        await find('.native-ios .overview-grid');
+        await sleep(800);
+        if (phase==='preview') return 'ok';
+        const title='Nong Planner 2024';
+        if (phase==='first'){
+          (await find('[data-action="add-task"]')).click();
+          const input=await find('#modal [name=title]');
+          input.value=title;
+          input.dispatchEvent(new Event('input',{bubbles:true}));
+          (await find('#modal .modal-actions .primary')).click();
+          await find('.task-copy b', title);
+          (await find('.nav-item[data-page=week]')).click();
+          await find('[data-week-task]',title);
+        } else {
+          await find('.task-copy b', title);
+        }
+        return 'ok';
+        """
+        browser.callAsyncJavaScript(test, arguments: ["phase":phase], in: nil, in: .page) { result in
+            let file = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("nong-" + phase + ".txt")
+            do {
+                let outcome = try result.get() as? String
+                try (outcome ?? "Nothing returned").write(to: file, atomically: true, encoding: .utf8)
+            } catch {
+                try? String(describing: error).write(to: file, atomically: true, encoding: .utf8)
+            }
+        }
+    }
+    #endif
     private func export(_ data: Object) async throws {
         let name = data.str("name")
         guard exporting == nil, presentedViewController == nil,
