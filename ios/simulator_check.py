@@ -46,6 +46,11 @@ def exercise(udid, app, target):
     file = data/'Library/Application Support/planner.json'
     if file.exists():
         raise RuntimeError('Not a fresh installation')
+    # Pre-v0.8 on-device format. Seed only synthetic records on the disposable runner.
+    legacy={key:[] for key in 'tasks projects habits checkins reviews goals notes messages sessions diaries memories weekTodos plannerSettings'.split()}
+    legacy['memories']=[{'id':'legacy-test','text':'offline upgrade fixture'}]
+    file.parent.mkdir(parents=True,exist_ok=True)
+    file.write_text(json.dumps(dict(state=legacy,revision=7,dirty=False)))
     for phase in ['first','relaunch','preview']:
         marker = data / 'Library/Caches' / ('nong-'+phase+'.txt')
         env = dict(os.environ, SIMCTL_CHILD_NONG_SMOKE=phase)
@@ -72,6 +77,10 @@ def exercise(udid, app, target):
         if phase!='preview' and (not saved_preferences(file) or not any(
                 t.get('title')=='Nong Planner 2024' for t in json.loads(file.read_text())['state']['tasks'])):
             raise RuntimeError('Missing saved record: '+phase)
+        if json.loads(file.read_text())['state']['memories'] != legacy['memories']:
+            raise RuntimeError('Legacy memory lost')
+        if phase=='relaunch' and not (file.parent/'vault.json').is_file():
+            raise RuntimeError('Missing on-device backup index')
         sim('terminate',udid,bundle)
         print(target,phase,'passed',flush=True)
         if phase=='preview' and file.read_bytes()!=original:

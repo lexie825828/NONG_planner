@@ -113,8 +113,64 @@ final class PlannerStore {
         remote["conflict"] = false
         try Vault.write("server", remote)
     }
+    private func dav(_ config: Object, _ d: Object) async throws -> Object {
+        let path = d.str("name"), verb = d.str("method")
+        guard path.range(of:"^nong-(v8|[a-f0-9]{64})[.]json$",options:.regularExpression) != nil,
+              ["GET","PUT"].contains(verb),
+              let url = URL(string: try base(config.str("address")) + "/" + path) else { throw PlannerError("请检查云盘 HTTPS 地址") }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+        request.httpMethod = verb
+        let auth = Data((config.str("user")+":"+config.str("secret")).utf8).base64EncodedString()
+        request.setValue("Basic "+auth,forHTTPHeaderField:"Authorization")
+        if verb == "PUT" {
+            let tag = d.str("etag")
+            guard !tag.isEmpty else { throw PlannerError("云盘缺少版本号") }
+            request.setValue(tag,forHTTPHeaderField:tag == "*" ? "If-None-Match" : "If-Match")
+            request.setValue("application/octet-stream",forHTTPHeaderField:"Content-Type")
+            request.httpBody = Data(d.str("text").utf8)
+        }
+        let (bytes,response) = try await network.data(for:request)
+        guard let res = response as? HTTPURLResponse, bytes.count <= 24000000 else { throw PlannerError("云文件无法读取") }
+        if [401,403].contains(res.statusCode) { throw PlannerError("云盘授权失败，请检查应用密码") }
+        return ["status":res.statusCode,"text":verb == "GET" && res.statusCode == 200 ? String(decoding:bytes,as:UTF8.self) : "",
+                "etag":res.value(forHTTPHeaderField:"ETag") ?? ""]
+    }
+    private func deviceRequest(_ d: Object) async throws -> Object {
+        switch d.str("op") {
+        case "put","get":
+            let key = d.str("key")
+            guard key.range(of:"^(vault|journal|blob-[a-f0-9]{64}|backup-[a-f0-9-]{36})$",options:.regularExpression) != nil else { throw PlannerError("文件名错误") }
+            let url = try snapshotURL.deletingLastPathComponent().appendingPathComponent(key+".json")
+            if d.str("op") == "get" {
+                guard FileManager.default.fileExists(atPath:url.path) else { return ["value":NSNull()] }
+                return try Object.parse(Data(contentsOf:url))
+            }
+            if d["value"] is NSNull {
+                if FileManager.default.fileExists(atPath:url.path) { try FileManager.default.removeItem(at:url) }
+            } else {
+                try (["value":d["value"] ?? NSNull()] as Object).encoded().write(to:url,options:[.atomic,.completeFileProtection])
+            }
+        case "link":
+            let res = try await dav(d,["method":"GET","name":"nong-v8.json"])
+            guard [200,404].contains(res["status"] as? Int ?? 0) else { throw PlannerError("无法连接 WebDAV") }
+            try Vault.write("webdav",d)
+        case "unlink": try Vault.write("webdav",[:])
+        case "dav": return try await dav(Vault.read("webdav"),d)
+        case "release":
+            let r = try await http("https://api.github.com/repos/lexie825828/NONG_planner/releases/latest","GET",nil,"")
+            return ["tag_name":r.str("tag_name"),"body":String(r.str("body").prefix(2000))]
+        case "redeem":
+            let url = try base(d.str("address"),lan:true)
+            let r = try await http(url+"/api/redeem","POST",["name":"iPad","nonce":d.str("nonce"),"pin":d.str("pin")],"")
+            try await pair(["address":url,"secret":r.str("token")])
+        default: throw PlannerError("未知本机操作")
+        }
+        return ["ok":true]
+    }
+
     func api(_ args: Object) async throws -> Object {
         let path = args.str("path"), method = args.str("method"), data = args["data"] as? Object
+        if path == "/api/device", let payload = data { return try await deviceRequest(payload) }
         if path == "/api/bootstrap" { return ["token": "ios-local"] }
         guard ["GET /api/state","PUT /api/state","GET /api/settings","PUT /api/settings","POST /api/coach"]
             .contains(method + " " + path) else { throw PlannerError("未知请求") }
@@ -163,7 +219,7 @@ final class PlannerStore {
         var request = URLRequest(url: url, timeoutInterval: 90)
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("NongPlanner/0.7.0", forHTTPHeaderField: "User-Agent")
+        request.setValue("NongPlanner/0.8.0", forHTTPHeaderField: "User-Agent")
         if let session = session { request.setValue(session, forHTTPHeaderField: "x-opencode-session") }
         if !key.isEmpty { request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization") }
         if let body = body {

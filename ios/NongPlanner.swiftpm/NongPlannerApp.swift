@@ -209,7 +209,7 @@ final class PlannerController: UIViewController, WKScriptMessageHandlerWithReply
         switch action {
         case "startup":
             if preview {
-                return ["status":Object(), "snapshot":["state":PlannerStore.empty,"revision":0,"dirty":false] as Object]
+                return ["status":["preview":true], "snapshot":["state":PlannerStore.empty,"revision":0,"dirty":false] as Object]
             }
             let remote = try store.connection()
             let status: Object = ["remote":remote.str("url"), "conflict":remote.flag("conflict"),
@@ -277,6 +277,20 @@ final class PlannerController: UIViewController, WKScriptMessageHandlerWithReply
           await find('[data-week-task]',title);
         } else {
           await find('.task-copy b', title);
+          (await find('.nav-item[data-page=settings]')).click();
+          await find('.version-badge','0.8.0');
+          await sleep(900);
+          (await find('[data-space=save]')).click();
+          await find('[data-lastcopy]','最近备份');
+          await sleep(500);
+          (await find('[data-space=backups]')).click();
+          (await find('[data-history]', '手动保留')).click();
+          await find('#modal select[name=pick]');
+          if(!document.querySelector('#modal select[name=pick]').textContent.includes(title)) throw Error('Backup did not preserve task');
+          (await find('#modal [data-close]')).click();
+          (await find('[data-space=log]')).click();
+          await find('#modal h3','0.8.0');
+          (await find('#modal [data-close]')).click();
         }
         return 'ok';
         """
