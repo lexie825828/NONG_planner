@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import WebKit
+import UniformTypeIdentifiers
 import UserNotifications
 
 @main
@@ -64,6 +65,7 @@ final class PlannerController: UIViewController, WKScriptMessageHandlerWithReply
     private var browser: WKWebView!
     private var ready = false
     private var exporting: CheckedContinuation<Bool,Never>?
+    private var restoringInk: CheckedContinuation<Object,Error>?
     private var temporary: URL?
     private let messageLabel = UILabel()
     private let retry = UIButton(type: .system)
@@ -195,7 +197,7 @@ final class PlannerController: UIViewController, WKScriptMessageHandlerWithReply
     private func handle(_ action: String, _ data: Object) async throws -> Object {
         if preview {
             switch action {
-            case "connect", "resolve", "export": throw PlannerError("请在运行模式中使用此功能")
+            case "connect", "resolve", "export", "ink": throw PlannerError("请在运行模式中使用此功能")
             case "theme", "zoom", "feedback": return ["ok":true]
             case "api":
                 switch data.str("path") {
@@ -216,6 +218,31 @@ final class PlannerController: UIViewController, WKScriptMessageHandlerWithReply
                                   "calendar":false, "notifications":false, "notificationPermission":false]
             return ["status":status, "snapshot":try store.snapshot(),
                     "theme":prefs.dictionary(forKey:"theme") ?? [:],"zoom":prefs.string(forKey:"zoom") ?? ""]
+        case "ink":
+            guard presentedViewController==nil else {throw PlannerError("请先关闭当前页面")}
+            switch data.str("op") {
+            case "open":
+                let value=try InkBook.open(data)
+                guard !value.page.archived else {throw PlannerError("请先恢复手写页")}
+                return try await withCheckedThrowingContinuation { (continuation:CheckedContinuation<Object,Error>) in
+                    do {
+                        let editor=try InkEditor(value,theme:data.str("theme")) { result in continuation.resume(returning:result) }
+                        present(editor,animated:true)
+                    } catch {continuation.resume(throwing:error)}
+                }
+            case "export":
+                let archive=try InkBook.archive()
+                try await export(["name":"Nong-Ink-"+String(Int(Date().timeIntervalSince1970))+".json","text":String(decoding:archive,as:UTF8.self)])
+            case "import":
+                return try await withCheckedThrowingContinuation { (continuation:CheckedContinuation<Object,Error>) in
+                    restoringInk=continuation
+                    let picker=UIDocumentPickerViewController(forOpeningContentTypes:[.json],asCopy:true)
+                    picker.delegate=self
+                    picker.isModalInPresentation=true
+                    present(picker,animated:true)
+                }
+            default: return try InkBook.handle(data)
+            }
         case "snapshot": if !preview { try store.save(data) }
         case "api": return try await store.api(data)
         case "connect":
@@ -278,7 +305,7 @@ final class PlannerController: UIViewController, WKScriptMessageHandlerWithReply
         } else {
           await find('.task-copy b', title);
           (await find('.nav-item[data-page=settings]')).click();
-          await find('.version-badge','0.8.0');
+          await find('.version-badge','0.9.0');
           await sleep(900);
           (await find('[data-space=save]')).click();
           await find('[data-lastcopy]','最近备份');
@@ -289,9 +316,12 @@ final class PlannerController: UIViewController, WKScriptMessageHandlerWithReply
           if(!document.querySelector('#modal select[name=pick]').textContent.includes(title)) throw Error('Backup did not preserve task');
           (await find('#modal [data-close]')).click();
           (await find('[data-space=log]')).click();
-          await find('#modal h3','0.8.0');
+          await find('#modal h3','0.9.0');
           (await find('#modal [data-close]')).click();
         }
+        (await find('.nav-item[data-page=today]')).click();
+        (await find('[data-ink=day]')).click();
+        await sleep(1800);
         return 'ok';
         """
         browser.callAsyncJavaScript(test, arguments: ["phase":phase], in: nil, in: .page) { result in
@@ -299,6 +329,10 @@ final class PlannerController: UIViewController, WKScriptMessageHandlerWithReply
                 .appendingPathComponent("nong-" + phase + ".txt")
             do {
                 let outcome = try result.get() as? String
+                if phase != "preview" {
+                    guard let editor=self.presentedViewController as? InkEditor else { throw PlannerError("Missing ink editor") }
+                    try editor.exerciseInk(phase=="first")
+                }
                 try (outcome ?? "Nothing returned").write(to: file, atomically: true, encoding: .utf8)
             } catch {
                 try? String(describing: error).write(to: file, atomically: true, encoding: .utf8)
@@ -327,8 +361,20 @@ final class PlannerController: UIViewController, WKScriptMessageHandlerWithReply
         }
         if !saved { throw PlannerError("已取消保存，原数据未替换") }
     }
-    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { finishExport(false) }
-    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { finishExport(!urls.isEmpty) }
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        if let result=restoringInk {restoringInk=nil;result.resume(returning:["cancelled":true]);return}
+        finishExport(false)
+    }
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        if let result=restoringInk {
+            restoringInk=nil
+            do {
+                guard let file=urls.first else {throw PlannerError("请选择手写备份")}
+                let count=try InkBook.restore(Data(contentsOf:file))
+                result.resume(returning:["count":count])
+            } catch {result.resume(throwing:PlannerError("无法读取手写备份，请选择 Nong-Ink 文件。"+error.localizedDescription))}
+        } else {finishExport(!urls.isEmpty)}
+    }
     private func finishExport(_ saved: Bool) {
         if let folder = temporary { try? FileManager.default.removeItem(at: folder) }
         temporary = nil

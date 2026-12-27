@@ -219,7 +219,7 @@ final class PlannerStore {
         var request = URLRequest(url: url, timeoutInterval: 90)
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("NongPlanner/0.8.0", forHTTPHeaderField: "User-Agent")
+        request.setValue("NongPlanner/0.9.0", forHTTPHeaderField: "User-Agent")
         if let session = session { request.setValue(session, forHTTPHeaderField: "x-opencode-session") }
         if !key.isEmpty { request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization") }
         if let body = body {

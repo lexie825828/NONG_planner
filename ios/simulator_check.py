@@ -46,7 +46,7 @@ def exercise(udid, app, target):
     file = data/'Library/Application Support/planner.json'
     if file.exists():
         raise RuntimeError('Not a fresh installation')
-    # Pre-v0.8 on-device format. Seed only synthetic records on the disposable runner.
+    # Existing v0.8 on-device format. Seed only synthetic records on the disposable runner.
     legacy={key:[] for key in 'tasks projects habits checkins reviews goals notes messages sessions diaries memories weekTodos plannerSettings'.split()}
     legacy['memories']=[{'id':'legacy-test','text':'offline upgrade fixture'}]
     file.parent.mkdir(parents=True,exist_ok=True)
@@ -58,6 +58,7 @@ def exercise(udid, app, target):
         # on an ordinary app can cause SwiftUI to wait for a missing preview host.
         if phase=='preview':
             original=file.read_bytes()
+            original_ink=next((file.parent/'InkBook').glob('*.ink')).read_bytes()
         subprocess.run(['xcrun','simctl','launch',udid,bundle],check=True,env=env,timeout=100)
         for _ in range(85):
             if marker.exists():
@@ -81,6 +82,12 @@ def exercise(udid, app, target):
             raise RuntimeError('Legacy memory lost')
         if phase=='relaunch' and not (file.parent/'vault.json').is_file():
             raise RuntimeError('Missing on-device backup index')
+        inks=list((file.parent/'InkBook').glob('*.ink'))
+        if len(inks)!=1 or inks[0].stat().st_size<300:
+            raise RuntimeError('Missing ink after '+phase)
+        if phase=='preview' and inks[0].read_bytes()!=original_ink:
+            raise RuntimeError('Preview modified ink')
+        print('Ink verified:',target,phase,flush=True)
         sim('terminate',udid,bundle)
         print(target,phase,'passed',flush=True)
         if phase=='preview' and file.read_bytes()!=original:
