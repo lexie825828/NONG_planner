@@ -122,6 +122,9 @@ final class PlannerStore {
         request.httpMethod = verb
         let auth = Data((config.str("user")+":"+config.str("secret")).utf8).base64EncodedString()
         request.setValue("Basic "+auth,forHTTPHeaderField:"Authorization")
+        if verb=="GET" && path=="nong-v8.json" && !d.str("etag").isEmpty {
+            request.setValue(d.str("etag"),forHTTPHeaderField:"If-None-Match")
+        }
         if verb == "PUT" {
             let tag = d.str("etag")
             guard !tag.isEmpty else { throw PlannerError("云盘缺少版本号") }
@@ -219,7 +222,7 @@ final class PlannerStore {
         var request = URLRequest(url: url, timeoutInterval: 90)
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("NongPlanner/0.9.0", forHTTPHeaderField: "User-Agent")
+        request.setValue("NongPlanner/0.9.1", forHTTPHeaderField: "User-Agent")
         if let session = session { request.setValue(session, forHTTPHeaderField: "x-opencode-session") }
         if !key.isEmpty { request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization") }
         if let body = body {

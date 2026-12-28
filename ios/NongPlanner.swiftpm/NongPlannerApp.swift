@@ -197,7 +197,7 @@ final class PlannerController: UIViewController, WKScriptMessageHandlerWithReply
     private func handle(_ action: String, _ data: Object) async throws -> Object {
         if preview {
             switch action {
-            case "connect", "resolve", "export", "ink": throw PlannerError("请在运行模式中使用此功能")
+            case "connect", "resolve", "export", "ink", "voice": throw PlannerError("请在运行模式中使用此功能")
             case "theme", "zoom", "feedback": return ["ok":true]
             case "api":
                 switch data.str("path") {
@@ -218,6 +218,12 @@ final class PlannerController: UIViewController, WKScriptMessageHandlerWithReply
                                   "calendar":false, "notifications":false, "notificationPermission":false]
             return ["status":status, "snapshot":try store.snapshot(),
                     "theme":prefs.dictionary(forKey:"theme") ?? [:],"zoom":prefs.string(forKey:"zoom") ?? ""]
+        case "voice":
+            guard presentedViewController==nil,ready else {throw PlannerError("请先关闭当前窗口")}
+            return await withCheckedContinuation { (reply:CheckedContinuation<Object,Never>) in
+                let controller=VoiceDraft { result in reply.resume(returning:result) }
+                present(controller,animated:true)
+            }
         case "ink":
             guard presentedViewController==nil else {throw PlannerError("请先关闭当前页面")}
             switch data.str("op") {
@@ -305,7 +311,7 @@ final class PlannerController: UIViewController, WKScriptMessageHandlerWithReply
         } else {
           await find('.task-copy b', title);
           (await find('.nav-item[data-page=settings]')).click();
-          await find('.version-badge','0.9.0');
+          await find('.version-badge','0.9.1');
           await sleep(900);
           (await find('[data-space=save]')).click();
           await find('[data-lastcopy]','最近备份');
@@ -316,8 +322,20 @@ final class PlannerController: UIViewController, WKScriptMessageHandlerWithReply
           if(!document.querySelector('#modal select[name=pick]').textContent.includes(title)) throw Error('Backup did not preserve task');
           (await find('#modal [data-close]')).click();
           (await find('[data-space=log]')).click();
-          await find('#modal h3','0.9.0');
+          await find('#modal h3','0.9.1');
           (await find('#modal [data-close]')).click();
+        }
+        if(phase==='first'){
+          (await find('.nav-item[data-page=coach]')).click();
+          (await find('[data-chat-action=new]')).click();
+          const first=await find('[data-chat-draft]');
+          first.value='本周安排';
+          first.dispatchEvent(new Event('input',{bubbles:true}));
+          (await find('[data-chat-action=voice]')).click();
+          for(let n=0;n<120&&!document.querySelector('[data-chat-draft]')?.value.includes('读书笔记');n++)await sleep(100);
+          const draft=(await find('[data-chat-draft]')).value;
+          if(!draft.includes('本周安排')||!draft.includes('读书笔记'))throw Error('Voice draft was lost');
+          if(document.querySelector('.chat-window .message.user'))throw Error('Sent without review');
         }
         (await find('.nav-item[data-page=today]')).click();
         (await find('[data-ink=day]')).click();

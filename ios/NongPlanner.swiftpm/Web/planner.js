@@ -204,6 +204,7 @@ async function prepareIOS() {
   const notify = (err) => window.dispatchEvent(new CustomEvent("nong-error", { detail: err.message }));
   const ios = window.NongIOS = {
     ink: (body) => call("ink", body),
+    voice: initial.status.preview ? null : () => call("voice"),
     status: initial.status,
     snapshot: initial.snapshot,
     refreshStatus: () => call("status"),
@@ -2373,31 +2374,71 @@ function stable(value) {
   return JSON.stringify(value, (_, v) => object(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, v[k]])) : v);
 }
 var indexName = "nong-v8.json";
-async function cloudRead(io, local) {
-  const res = await io("GET", indexName);
-  if (res.status === 404) return { etag: "", state: emptyState(), index: { version: 8, rows: [], devices: [], history: [] } };
-  if (res.status !== 200 || !res.etag || res.etag.startsWith("W/")) throw Error("\u4E91\u76D8\u672A\u63D0\u4F9B\u5F3A ETag\uFF0C\u5DF2\u6682\u505C\u5199\u5165\u4EE5\u4FDD\u62A4\u6570\u636E");
-  const index = JSON.parse(res.text);
-  if (index.version !== 8 || !Array.isArray(index.rows) || !Array.isArray(index.history) || !Array.isArray(index.devices)) throw Error("\u4E91\u7AEF\u7D22\u5F15\u4E0D\u517C\u5BB9");
-  const { tree, files } = compact(local), known = /* @__PURE__ */ new Map();
-  for (const rows of Object.values(tree)) for (const row of rows) {
-    const raw = stable(row);
-    known.set(Fx(raw), row);
+async function transfer(items, limit, label, progress, work) {
+  if (!items.length) return;
+  let cursor = 0, completed = 0, failure;
+  const report = () => progress?.(label + " \xB7 " + completed + " / " + items.length);
+  report();
+  async function run() {
+    while (!failure && cursor < items.length) {
+      const item = items[cursor++];
+      try {
+        await work(item);
+        completed++;
+        report();
+      } catch (e) {
+        failure ??= e;
+      }
+    }
   }
-  const state2 = emptyState();
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, run));
+  if (failure) throw failure;
+}
+async function fetchObject(io, digest) {
+  const obj = await io("GET", "nong-" + digest + ".json");
+  if (obj.status !== 200) throw Error("\u8BFB\u53D6\u4E91\u7AEF\u6587\u4EF6\u5931\u8D25 \xB7 HTTP " + obj.status);
+  if (Fx(obj.text) !== digest) throw Error("\u4E91\u7AEF\u8BB0\u5F55\u4E0D\u5B8C\u6574\uFF0C\u5DF2\u505C\u6B62\u8986\u76D6");
+  return obj.text;
+}
+async function cloudRead(io, local, { base, progress, previous } = {}) {
+  const res = await io("GET", indexName, void 0, previous?.etag);
+  if (res.status === 304 && previous) return previous;
+  if (res.status === 404) return { etag: "", state: emptyState(), index: { version: 8, rows: [], devices: [], history: [] } };
+  if (res.status !== 200) throw Error("\u8BFB\u53D6\u4E91\u7AEF\u76EE\u5F55\u5931\u8D25 \xB7 HTTP " + res.status);
+  if (!res.etag || res.etag.startsWith("W/")) throw Error("\u4E91\u76D8\u672A\u63D0\u4F9B\u5F3A ETag\uFF0C\u5DF2\u6682\u505C\u5199\u5165\u4EE5\u4FDD\u62A4\u6570\u636E");
+  const index = JSON.parse(res.text);
+  if (previous && res.etag === previous.etag && equal(previous.index, index)) return previous;
+  if (index.version !== 8 || !Array.isArray(index.rows) || !Array.isArray(index.history) || !Array.isArray(index.devices)) throw Error("\u4E91\u7AEF\u7D22\u5F15\u4E0D\u517C\u5BB9");
+  const state2 = emptyState(), needed = /* @__PURE__ */ new Set(), known = /* @__PURE__ */ new Map(), files = /* @__PURE__ */ new Map();
   for (const [k, digest] of index.rows) {
     if (!Object.hasOwn(state2, k) || !/^[a-f0-9]{64}$/.test(digest)) throw Error("\u65E0\u6548\u7684\u4E91\u7AEF\u7D22\u5F15");
-    if (!known.has(digest)) {
-      const obj = await io("GET", "nong-" + digest + ".json");
-      if (obj.status !== 200 || Fx(obj.text) !== digest) throw Error("\u4E91\u7AEF\u8BB0\u5F55\u4E0D\u5B8C\u6574\uFF0C\u5DF2\u505C\u6B62\u8986\u76D6");
-      known.set(digest, JSON.parse(obj.text));
-    }
-    state2[k].push(known.get(digest));
+    needed.add(digest);
   }
-  const full = await expand(state2, async (d) => files.get(d) ?? (await io("GET", "nong-" + d + ".json")).text);
+  for (const source of [base, local]) {
+    if (!source) continue;
+    const pack = compact(source);
+    for (const [id, data] of pack.files) files.set(id, data);
+    for (const rows of Object.values(pack.tree)) for (const row of rows) {
+      const digest = Fx(stable(row));
+      if (needed.delete(digest)) known.set(digest, row);
+    }
+    if (!needed.size) break;
+  }
+  await transfer([...needed], 3, "\u6B63\u5728\u4E0B\u8F7D\u8BB0\u5F55", progress, async (digest) => {
+    known.set(digest, JSON.parse(await fetchObject(io, digest)));
+  });
+  for (const [k, digest] of index.rows) state2[k].push(known.get(digest));
+  const missing = /* @__PURE__ */ new Set();
+  for (const session of state2.sessions) for (const m of session.messages || []) for (const img of m.images || []) {
+    if (/^nong-image:[a-f0-9]{64}$/.test(img.dataUrl) && !files.has(img.dataUrl.slice(11))) missing.add(img.dataUrl.slice(11));
+  }
+  await transfer([...missing], 2, "\u6B63\u5728\u4E0B\u8F7D\u56FE\u7247", progress, async (digest) => {
+    files.set(digest, await fetchObject(io, digest));
+  });
+  const full = await expand(state2, async (d) => files.get(d));
   return { etag: res.etag, index, state: full };
 }
-async function cloudWrite(io, remote, next, device, now2 = Date.now()) {
+async function cloudWrite(io, remote, next, device, now2 = Date.now(), progress) {
   const { files, tree } = compact(checked(next)), rows = [], known = new Set(remote.index.rows.map((x) => x[1]));
   const old = compact(remote.state);
   for (const d of old.files.keys()) known.add(d);
@@ -2412,25 +2453,28 @@ async function cloudWrite(io, remote, next, device, now2 = Date.now()) {
   const peers = remote.index.devices.filter((d) => d.id !== device.id);
   const me = remote.index.devices.find((d) => d.id === device.id);
   if (remote.etag && equal(rows, remote.index.rows) && me && now2 - me.at < 864e5) return;
-  for (const [digest, raw] of files) if (!known.has(digest)) {
+  const pending = [...files].filter(([digest]) => !known.has(digest));
+  await transfer(pending, 3, "\u6B63\u5728\u4E0A\u4F20\u8BB0\u5F55\u4E0E\u56FE\u7247", progress, async ([digest, raw]) => {
     const r2 = await io("PUT", "nong-" + digest + ".json", raw, "*");
     if (r2.status === 412) {
       const old2 = await io("GET", "nong-" + digest + ".json");
       if (old2.status !== 200 || Fx(old2.text) !== digest) throw Error("\u9644\u4EF6\u6821\u9A8C\u5931\u8D25");
     } else if (![200, 201, 204].includes(r2.status)) throw Error("\u8BB0\u5F55\u4E0A\u4F20\u5931\u8D25 " + r2.status);
-  }
+  });
+  progress?.("\u6B63\u5728\u63D0\u4EA4\u4E91\u7AEF\u7248\u672C\u2026");
   const history = remote.index.history.slice();
   if (remote.etag && !equal(rows, remote.index.rows)) history.push({ at: remote.index.at || now2, rows: remote.index.rows });
   const data = { version: 8, at: now2, rows, history: keepBackups(history, now2), devices: [{ ...device, at: now2 }, ...peers].slice(0, 32) };
   const r = await io("PUT", indexName, JSON.stringify(data), remote.etag || "*");
-  if (r.status === 412) throw Error("\u53E6\u4E00\u53F0\u8BBE\u5907\u521A\u5B8C\u6210\u540C\u6B65\uFF0C\u7A0D\u540E\u81EA\u52A8\u91CD\u8BD5");
+  if (r.status === 412) throw Object.assign(Error("\u53E6\u4E00\u53F0\u8BBE\u5907\u521A\u5B8C\u6210\u540C\u6B65\uFF0C\u7A0D\u540E\u81EA\u52A8\u91CD\u8BD5"), { stale: true });
   if (![200, 201, 204].includes(r.status)) throw Error("\u672A\u66F4\u65B0\u4E91\u7AEF\u7D22\u5F15 " + r.status);
+  return true;
 }
 function newer(tag) {
   const v = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(tag);
   if (!v) return false;
   for (let i = 0; i < 3; i++) {
-    const diff = Number(v[i + 1]) - [0, 9, 0][i];
+    const diff = Number(v[i + 1]) - [0, 9, 1][i];
     if (diff) return diff > 0;
   }
   return false;
@@ -2449,7 +2493,11 @@ function createSpace(host) {
   const device = (d) => api2("/api/device", { method: "POST", body: JSON.stringify(d) });
   const get = async (key) => (await device({ op: "get", key })).value;
   const put = (key, value) => device({ op: "put", key, value });
-  const io = (method, name, text2, etag) => device({ op: "dav", name, method, text: text2, etag });
+  const io = async (method, name, text2, etag) => {
+    const response = await device({ op: "dav", name, method, text: text2, etag });
+    if (response.status === 429) throw Object.assign(Error("\u4E91\u76D8\u8BF7\u6C42\u8FC7\u591A"), { limited: true });
+    return response;
+  };
   let meta = { id: uuid(), name: ios2 ? "iPad" : mobile ? "Android" : "Windows", history: [], blobs: [], auto: true }, base, ready = false, queue = Promise.resolve(), error = "", cloudStatus = "", pulling = false, problem = null, last = 0, timer, checking = false;
   const save = () => put("vault", meta);
   const refresh = () => {
@@ -2501,9 +2549,9 @@ function createSpace(host) {
       schedule();
     }, 2200);
   }
-  function schedule() {
+  function schedule(delay = 4e3) {
     clearTimeout(timer);
-    if (meta.address && !problem) timer = setTimeout(() => cloud(), 4e3);
+    if (meta.address && !problem) timer = setTimeout(() => cloud(), Math.max(delay, retryAfter - Date.now() + 250));
   }
   function setStatus(s) {
     cloudStatus = s;
@@ -2520,7 +2568,7 @@ function createSpace(host) {
       if (meta.address && meta.hasBase) base = await unpack(await get("journal"));
       if (!meta.history.length && Object.values(read()).some((x) => x.length)) await backup2("\u5347\u7EA7\u524D");
       if (meta.auto && Date.now() - (meta.checked || 0) > 864e5) setTimeout(() => updates(false), 6500);
-      if (meta.address) setTimeout(() => cloud(), 3600);
+      if (meta.address) schedule(3600);
     } catch (e) {
       ready = false;
       error = "\u672C\u673A\u6863\u6848\u4E0D\u53EF\u7528 \xB7 " + e.message;
@@ -2543,15 +2591,70 @@ function createSpace(host) {
       checking = false;
     }
   }
+  let cached, phase = "", phaseAt = 0, retryAfter = 0;
+  function progress(text2) {
+    phase = text2;
+    phaseAt = Date.now();
+    setStatus(text2);
+  }
+  function busyButton() {
+    const b = $("[data-space=now]");
+    if (b) {
+      b.disabled = pulling;
+      b.textContent = pulling ? "\u540C\u6B65\u4E2D\u2026" : "\u7ACB\u5373\u4E91\u540C\u6B65";
+    }
+  }
+  function waitForDevice() {
+    if (problem) {
+      setStatus("\u6709\u5F85\u786E\u8BA4\u7684\u4FEE\u6539\uFF0C\u8BF7\u67E5\u770B\u5E76\u5408\u5E76");
+      return true;
+    }
+    if (!navigator.onLine) {
+      setStatus("\u7F51\u7EDC\u5DF2\u65AD\u5F00 \xB7 \u8054\u7F51\u540E\u91CD\u8BD5");
+      return true;
+    }
+    if (host.blocked()) {
+      setStatus(host.blockReason() || "\u7B49\u5F85\u672C\u673A\u4FDD\u5B58");
+      if (!problem) schedule(8e3);
+      return true;
+    }
+    return false;
+  }
   async function cloud(manual = false) {
-    if (!ready || !meta.address || pulling || problem || host.blocked() || !navigator.onLine) {
-      if (manual) toast2(problem ? "\u8BF7\u5148\u5904\u7406\u51B2\u7A81" : "\u8BF7\u8054\u7F51\u5E76\u7B49\u5F85\u672C\u673A\u540C\u6B65\u5B8C\u6210");
+    if (!ready || !meta.address || pulling) return;
+    if (problem) {
+      if (manual) toast2("\u8BF7\u5148\u5904\u7406\u51B2\u7A81");
+      return;
+    }
+    if (Date.now() < retryAfter) {
+      if (manual) toast2("\u4E91\u76D8\u6682\u65F6\u9650\u6D41\uFF0C\u8BF7\u7A0D\u540E\u518D\u8BD5");
+      return;
+    }
+    clearTimeout(timer);
+    if (waitForDevice()) {
+      if (manual) toast2(cloudStatus);
       return;
     }
     pulling = true;
+    busyButton();
+    const slow = setInterval(() => {
+      const seconds = Math.floor((Date.now() - phaseAt) / 1e3);
+      if (seconds >= 5) setStatus(phase + " \xB7 \u7B49\u5F85\u54CD\u5E94 " + seconds + " \u79D2");
+    }, 1e3);
     try {
-      setStatus("\u6B63\u5728\u6838\u5BF9\u4E91\u7AEF\u7248\u672C\u2026");
-      const localCopy = structuredClone(read()), remote = await cloudRead(io, localCopy);
+      let outdated = function() {
+        if (waitForDevice()) return true;
+        if (equal(localCopy, read())) return false;
+        setStatus("\u672C\u673A\u5185\u5BB9\u6709\u66F4\u65B0 \xB7 \u5373\u5C06\u91CD\u65B0\u6838\u5BF9");
+        schedule();
+        return true;
+      };
+      progress("\u6B63\u5728\u8BFB\u53D6\u4E91\u7AEF\u76EE\u5F55\u2026");
+      const localCopy = structuredClone(read());
+      const previous = cached;
+      const remote = await cloudRead(io, localCopy, { base, previous, progress });
+      cached = remote.etag ? remote : void 0;
+      if (outdated()) return;
       if (!base && remote.etag && Object.values(remote.state).some((x) => x.length) && !equal(localCopy, remote.state) && Object.values(localCopy).some((x) => x.length)) {
         if (!meta.joined) {
           problem = { cloud: true, base: emptyState(), remote: remote.state, first: true };
@@ -2560,9 +2663,8 @@ function createSpace(host) {
           return;
         }
       }
-      if (base && !remote.etag) {
-        throw Error("\u4E91\u7AEF\u7D22\u5F15\u5DF2\u6D88\u5931\uFF0C\u8BF7\u6838\u5BF9\u4E91\u76D8\u5730\u5740");
-      }
+      if (base && !remote.etag) throw Error("\u4E91\u7AEF\u7D22\u5F15\u5DF2\u6D88\u5931\uFF0C\u8BF7\u6838\u5BF9\u4E91\u76D8\u5730\u5740");
+      progress("\u6B63\u5728\u5408\u5E76\u53D8\u66F4\u2026");
       const result = merge(base, localCopy, remote.state);
       if (result.conflicts.length) {
         problem = { cloud: true, base: base || emptyState(), remote: remote.state };
@@ -2571,32 +2673,48 @@ function createSpace(host) {
         return;
       }
       const next = checked(result.state);
-      if (!equal(localCopy, read()) || host.blocked()) {
-        schedule();
-        return;
+      const heartbeat = remote.index.devices.find((d) => d.id === meta.id)?.at;
+      const unchanged = remote === previous && equal(remote.state, localCopy) && heartbeat && Date.now() - heartbeat < 864e5;
+      if (!equal(next, localCopy)) {
+        progress("\u6B63\u5728\u5907\u4EFD\u5408\u5E76\u524D\u7684\u8BB0\u5F55\u2026");
+        await backup2("\u4E91\u7AEF\u5408\u5E76\u524D", localCopy);
+        if (outdated()) return;
       }
-      if (!equal(next, localCopy)) await backup2("\u4E91\u7AEF\u5408\u5E76\u524D", localCopy);
-      await cloudWrite(io, remote, next, { id: meta.id, name: meta.name });
-      if (!equal(localCopy, read()) || host.blocked()) {
-        schedule();
-        return;
-      }
+      const published = !unchanged && await cloudWrite(io, remote, next, { id: meta.id, name: meta.name }, Date.now(), progress);
+      if (published) cached = void 0;
+      if (outdated()) return;
+      progress("\u6B63\u5728\u4FDD\u5B58\u540C\u6B65\u7ED3\u679C\u2026");
       if (!equal(next, read())) {
         replace(next);
         await host.flush();
       }
-      await writeBase(next);
+      if (!equal(next, base)) await writeBase(next);
       meta.peers = remote.index.devices.filter((x) => x.id !== meta.id);
       meta.synced = Date.now();
       await save();
+      if (!equal(next, read())) {
+        setStatus("\u672C\u673A\u5185\u5BB9\u6709\u66F4\u65B0 \xB7 \u5373\u5C06\u91CD\u65B0\u6838\u5BF9");
+        schedule();
+        return;
+      }
       setStatus("\u5DF2\u540C\u6B65 \xB7 " + when(meta.synced));
       if (manual) toast2("\u4E2A\u4EBA\u4E91\u76D8\u540C\u6B65\u5B8C\u6210");
     } catch (e) {
-      setStatus("\u4FDD\u7559\u672C\u673A\u8BB0\u5F55 \xB7 " + e.message);
+      if (e.stale) {
+        cached = void 0;
+        schedule(6e3);
+      }
+      if (e.limited) {
+        retryAfter = Date.now() + 3e5;
+        schedule(300500);
+      }
+      setStatus("\u4FDD\u7559\u672C\u673A\u8BB0\u5F55 \xB7 " + (e.limited ? "\u4E91\u76D8\u8BF7\u6C42\u8FC7\u591A\uFF0C5 \u5206\u949F\u540E\u91CD\u8BD5" : phase.replace(/正在/, "") + " \xB7 " + e.message));
       if (manual) toast2(cloudStatus);
     } finally {
+      clearInterval(slow);
       last = Date.now();
       pulling = false;
+      busyButton();
     }
   }
   async function writeBase(s) {
@@ -2636,7 +2754,7 @@ function createSpace(host) {
   function panel() {
     if (!local) return "";
     const tag = meta.release?.tag, alert = tag && newer(tag);
-    return '<section class="card settings-card np-space"><div class="settings-heading"><span class="settings-icon">\u2601</span><div><h2>\u4E2A\u4EBA\u4E91\u76D8</h2><p>WebDAV \xB7 ' + (meta.address ? esc4(meta.address) : "\u672A\u8FDE\u63A5\uFF0C\u7EE7\u7EED\u4F7F\u7528\u73B0\u6709\u5B58\u50A8") + '</p></div></div><div class="np-state" data-cloud-status>' + esc4(cloudStatus || (meta.synced ? "\u4E0A\u6B21\u540C\u6B65 \xB7 " + when(meta.synced) : "\u589E\u91CF\u540C\u6B65\u8BA1\u5212\u3001\u65E5\u8BB0\u3001\u5BF9\u8BDD\u4E0E AI \u8BB0\u5FC6")) + '</div><div class="settings-actions">' + (meta.address ? btn("now", "\u7ACB\u5373\u4E91\u540C\u6B65") + btn("unlink", "\u65AD\u5F00\u4E91\u76D8") : btn("connect", "\u8FDE\u63A5\u4E91\u76D8")) + btn("devices", "\u6211\u7684\u8BBE\u5907") + (mobile ? btn("scan", "\u626B\u7801\u914D\u5BF9") : btn("issue", "\u751F\u6210\u914D\u5BF9\u7801")) + "</div>" + (problem ? '<p class="np-warn">\u6709\u5F85\u786E\u8BA4\u7684\u6570\u636E \xB7 ' + btn("merge", "\u67E5\u770B\u5E76\u5408\u5E76") + "</p>" : "") + '<details class="settings-help"><summary>\u54EA\u4E9B\u5185\u5BB9\u4F1A\u540C\u6B65\uFF1F</summary><p>\u5305\u542B\u9879\u76EE\u3001\u4EFB\u52A1\u3001\u4E60\u60EF\u3001\u65E5\u8BB0\u3001\u804A\u5929\u56FE\u7247\u3001\u5DF2\u786E\u8BA4\u8BB0\u5FC6\u548C\u8BA1\u5212\u504F\u597D\u3002\u5BC6\u94A5\u4E0E\u8BBE\u5907\u6743\u9650\u4E0D\u4E0A\u4F20\u3002\u8FDE\u63A5\u7535\u8111\u540E\uFF0C\u4E91\u7AEF\u5408\u5E76\u7ED3\u679C\u4E5F\u4F1A\u53C2\u4E0E\u7535\u8111\u540C\u6B65\u3002\u53EA\u8FDE\u63A5\u540C\u4E00\u4E2A\u4EBA\u7684\u7A7A\u95F4\u3002</p></details></section><section class="card settings-card np-space"><div class="settings-heading"><span class="settings-icon">\u21B6</span><div><h2>\u5386\u53F2\u4E0E\u6062\u590D</h2><p data-lastcopy>' + esc4(error || (meta.history.length ? "\u6700\u8FD1\u5907\u4EFD \xB7 " + when(meta.history[0].at) : "\u5185\u5BB9\u53D8\u66F4\u540E\u81EA\u52A8\u5907\u4EFD")) + '</p></div></div><div class="settings-actions">' + btn("save", "\u7ACB\u5373\u5907\u4EFD") + btn("backups", "\u672C\u673A\u5386\u53F2") + btn("trash", "\u56DE\u6536\u7AD9") + (meta.address ? btn("cloudhistory", "\u4E91\u7AEF\u5386\u53F2") : "") + '</div><div class="np-divider"></div><div class="np-version"><b>Nong Planner 0.9.0</b><small>' + esc4(alert ? "\u53D1\u73B0 " + tag : meta.checked ? "\u68C0\u67E5\u4E8E " + when(meta.checked) : "\u591A\u8BBE\u5907\u4E0E\u6570\u636E\u4FDD\u62A4") + '</small></div><div class="settings-actions">' + btn("check", "\u68C0\u67E5\u66F4\u65B0") + btn("log", "\u66F4\u65B0\u65E5\u5FD7") + btn("auto", meta.auto ? "\u81EA\u52A8\u68C0\u67E5 \u2713" : "\u81EA\u52A8\u68C0\u67E5 \xB7 \u5173") + "</div></section>";
+    return '<section class="card settings-card np-space"><div class="settings-heading"><span class="settings-icon">\u2601</span><div><h2>\u4E2A\u4EBA\u4E91\u76D8</h2><p>WebDAV \xB7 ' + (meta.address ? esc4(meta.address) : "\u672A\u8FDE\u63A5\uFF0C\u7EE7\u7EED\u4F7F\u7528\u73B0\u6709\u5B58\u50A8") + '</p></div></div><div class="np-state" data-cloud-status role="status">' + esc4(cloudStatus || (meta.synced ? "\u4E0A\u6B21\u540C\u6B65 \xB7 " + when(meta.synced) : "\u589E\u91CF\u540C\u6B65\u8BA1\u5212\u3001\u65E5\u8BB0\u3001\u5BF9\u8BDD\u4E0E AI \u8BB0\u5FC6")) + '</div><div class="settings-actions">' + (meta.address ? (pulling ? '<button type="button" data-space="now" disabled>\u540C\u6B65\u4E2D\u2026</button>' : btn("now", "\u7ACB\u5373\u4E91\u540C\u6B65")) + btn("unlink", "\u65AD\u5F00\u4E91\u76D8") : btn("connect", "\u8FDE\u63A5\u4E91\u76D8")) + btn("devices", "\u6211\u7684\u8BBE\u5907") + (mobile ? btn("scan", "\u626B\u7801\u914D\u5BF9") : btn("issue", "\u751F\u6210\u914D\u5BF9\u7801")) + "</div>" + (problem ? '<p class="np-warn">\u6709\u5F85\u786E\u8BA4\u7684\u6570\u636E \xB7 ' + btn("merge", "\u67E5\u770B\u5E76\u5408\u5E76") + "</p>" : "") + '<details class="settings-help"><summary>\u54EA\u4E9B\u5185\u5BB9\u4F1A\u540C\u6B65\uFF1F</summary><p>\u5305\u542B\u9879\u76EE\u3001\u4EFB\u52A1\u3001\u4E60\u60EF\u3001\u65E5\u8BB0\u3001\u804A\u5929\u56FE\u7247\u3001\u5DF2\u786E\u8BA4\u8BB0\u5FC6\u548C\u8BA1\u5212\u504F\u597D\u3002\u5BC6\u94A5\u4E0E\u8BBE\u5907\u6743\u9650\u4E0D\u4E0A\u4F20\u3002\u8FDE\u63A5\u7535\u8111\u540E\uFF0C\u4E91\u7AEF\u5408\u5E76\u7ED3\u679C\u4E5F\u4F1A\u53C2\u4E0E\u7535\u8111\u540C\u6B65\u3002\u53EA\u8FDE\u63A5\u540C\u4E00\u4E2A\u4EBA\u7684\u7A7A\u95F4\u3002</p></details></section><section class="card settings-card np-space"><div class="settings-heading"><span class="settings-icon">\u21B6</span><div><h2>\u5386\u53F2\u4E0E\u6062\u590D</h2><p data-lastcopy>' + esc4(error || (meta.history.length ? "\u6700\u8FD1\u5907\u4EFD \xB7 " + when(meta.history[0].at) : "\u5185\u5BB9\u53D8\u66F4\u540E\u81EA\u52A8\u5907\u4EFD")) + '</p></div></div><div class="settings-actions">' + btn("save", "\u7ACB\u5373\u5907\u4EFD") + btn("backups", "\u672C\u673A\u5386\u53F2") + btn("trash", "\u56DE\u6536\u7AD9") + (meta.address ? btn("cloudhistory", "\u4E91\u7AEF\u5386\u53F2") : "") + '</div><div class="np-divider"></div><div class="np-version"><b>Nong Planner 0.9.1</b><small>' + esc4(alert ? "\u53D1\u73B0 " + tag : meta.checked ? "\u68C0\u67E5\u4E8E " + when(meta.checked) : "\u591A\u8BBE\u5907\u4E0E\u6570\u636E\u4FDD\u62A4") + '</small></div><div class="settings-actions">' + btn("check", "\u68C0\u67E5\u66F4\u65B0") + btn("log", "\u66F4\u65B0\u65E5\u5FD7") + btn("auto", meta.auto ? "\u81EA\u52A8\u68C0\u67E5 \u2713" : "\u81EA\u52A8\u68C0\u67E5 \xB7 \u5173") + "</div></section>";
   }
   function btn(k, v) {
     return '<button type="button" data-space="' + k + '">' + v + "</button>";
@@ -2718,14 +2836,16 @@ function createSpace(host) {
       await save();
       return refresh();
     }
-    if (a === "log") return modal2("\u7248\u672C\u66F4\u65B0", '<h3>0.9.0 \xB7 \u624B\u5199\u4E0E\u6574\u7406</h3><p>iPad \u65B0\u589E\u672C\u673A\u624B\u5199\u672C\u3001\u65E5\u5468\u8BA1\u5212\u7EB8\u3001\u9879\u76EE\u968F\u8BB0\u3001PDF \u5BFC\u51FA\u548C\u72EC\u7ACB\u5907\u4EFD\u3002\u786E\u8BA4\u540E\u7684\u6587\u5B57\u53EF\u5728\u624B\u673A\u548C\u7535\u8111\u540C\u6B65\u3002\u539F\u59CB\u7B14\u8FF9\u4E0D\u968F\u666E\u901A\u5907\u4EFD\u6216\u540C\u6B65\u4F20\u8F93\u3002</p><h3>0.8.0 \xB7 \u591A\u8BBE\u5907\u4E0E\u6570\u636E\u4FDD\u62A4</h3><p>\u65B0\u589E WebDAV\u3001\u9010\u6761\u5408\u5E76\u3001\u56DE\u6536\u7AD9\u3001\u626B\u7801\u914D\u5BF9\u548C\u8BBE\u5907\u64A4\u9500\u3002\u804A\u5929\u56FE\u7247\u6309\u5185\u5BB9\u53BB\u91CD\uFF0C\u4FDD\u7559\u5DF2\u786E\u8BA4\u7684 AI \u8BB0\u5FC6\u3002</p><p>0.7.0 \xB7 AI \u8BA1\u5212\u6279\u91CF\u786E\u8BA4\u3001\u5BF9\u8BDD\u5E03\u5C40\u4E0E\u4EA4\u4E92\u4F18\u5316\u3002</p><p>\u5B98\u65B9\u53D1\u5E03\u9875</p><input readonly value="https://github.com/lexie825828/NONG_planner/releases">' + (meta.release ? "<h3>" + esc4(meta.release.tag) + '</h3><p class="np-notes">' + esc4(meta.release.body) + "</p>" : ""), () => {
+    if (a === "log") return modal2("\u7248\u672C\u66F4\u65B0", "<h3>0.9.1 \xB7 \u4E91\u540C\u6B65\u63D0\u901F</h3><p>\u663E\u793A\u4E0A\u4F20\u3001\u4E0B\u8F7D\u548C\u4FDD\u5B58\u8FDB\u5EA6\uFF0C\u590D\u7528\u5DF2\u6838\u5BF9\u7684\u8BB0\u5F55\uFF0C\u51CF\u5C11\u91CD\u590D\u8BF7\u6C42\u3002\u9047\u5230\u9650\u6D41\u65F6\u6682\u7F13\u91CD\u8BD5\u3002</p>" + (ios2 ? "<p>iPad \u65B0\u589E\u950B\u611F\u94A2\u7B14\u3001\u53CC\u6307\u8F7B\u70B9\u64A4\u9500\u3001\u64E6\u5B8C\u56DE\u7B14\u3002\u804A\u5929\u53EF\u7528\u666E\u901A\u8BDD\u542C\u5199\uFF0C\u5148\u6821\u5BF9\u518D\u53D1\u9001\u3002</p>" : "") + '<h3>0.9.0 \xB7 \u624B\u5199\u4E0E\u6574\u7406</h3><p>iPad \u65B0\u589E\u672C\u673A\u624B\u5199\u672C\u3001\u65E5\u5468\u8BA1\u5212\u7EB8\u3001\u9879\u76EE\u968F\u8BB0\u3001PDF \u5BFC\u51FA\u548C\u72EC\u7ACB\u5907\u4EFD\u3002\u786E\u8BA4\u540E\u7684\u6587\u5B57\u53EF\u5728\u624B\u673A\u548C\u7535\u8111\u540C\u6B65\u3002\u539F\u59CB\u7B14\u8FF9\u4E0D\u968F\u666E\u901A\u5907\u4EFD\u6216\u540C\u6B65\u4F20\u8F93\u3002</p><h3>0.8.0 \xB7 \u591A\u8BBE\u5907\u4E0E\u6570\u636E\u4FDD\u62A4</h3><p>\u65B0\u589E WebDAV\u3001\u9010\u6761\u5408\u5E76\u3001\u56DE\u6536\u7AD9\u3001\u626B\u7801\u914D\u5BF9\u548C\u8BBE\u5907\u64A4\u9500\u3002\u804A\u5929\u56FE\u7247\u6309\u5185\u5BB9\u53BB\u91CD\uFF0C\u4FDD\u7559\u5DF2\u786E\u8BA4\u7684 AI \u8BB0\u5FC6\u3002</p><p>0.7.0 \xB7 AI \u8BA1\u5212\u6279\u91CF\u786E\u8BA4\u3001\u5BF9\u8BDD\u5E03\u5C40\u4E0E\u4EA4\u4E92\u4F18\u5316\u3002</p><p>\u5B98\u65B9\u53D1\u5E03\u9875</p><input readonly value="https://github.com/lexie825828/NONG_planner/releases">' + (meta.release ? "<h3>" + esc4(meta.release.tag) + '</h3><p class="np-notes">' + esc4(meta.release.body) + "</p>" : ""), () => {
     }, "\u5173\u95ED");
     if (a === "connect") return modal2("\u8FDE\u63A5 WebDAV", '<p>\u8BF7\u5148\u5728\u4E2A\u4EBA\u4E91\u76D8\u65B0\u5EFA\u4E13\u7528\u7A7A\u6587\u4EF6\u5939\uFF0C\u6240\u6709\u8BBE\u5907\u4F7F\u7528\u540C\u4E00\u5730\u5740\u3002\u9996\u6B21\u8FDE\u63A5\u4F1A\u4E0A\u4F20\u672C\u673A\u8BB0\u5F55\u4E0E\u56FE\u7247\u3002HTTPS \u4F20\u8F93\uFF0C\u4E91\u7AEF\u6587\u4EF6\u672A\u505A\u7AEF\u5230\u7AEF\u52A0\u5BC6\u3002</p><label>\u6587\u4EF6\u5939\u5730\u5740<input type="url" name="address" required placeholder="https://dav.jianguoyun.com/dav/NongPlanner/"></label><label>\u8D26\u53F7<input name="user" required autocomplete="off"></label><label>\u5E94\u7528\u5BC6\u7801<input name="secret" type="password" required autocomplete="off"></label><p>\u9996\u6B21\u540C\u6B65\u524D\u81EA\u52A8\u5907\u4EFD\u3002\u9700\u8981\u652F\u6301\u6761\u4EF6\u5199\u5165\u7684 WebDAV \u670D\u52A1\u3002' + (!mobile ? "\u7535\u8111\u51ED\u636E\u4FDD\u5B58\u5728\u672C\u673A data \u76EE\u5F55\u3002" : "") + "</p>", async (v) => {
-      if (host.blocked() || problem || pulling) throw Error("\u8BF7\u5148\u5B8C\u6210\u672C\u673A\u540C\u6B65");
+      if (host.blocked() || problem || pulling) throw Error(host.blockReason() || "\u8FD8\u6709\u5F85\u5904\u7406\u7684\u540C\u6B65\uFF0C\u8BF7\u68C0\u67E5\u8BBE\u5907\u540C\u6B65\u72B6\u6001");
       const url = new URL(v.address.trim());
       if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) throw Error("\u8BF7\u8F93\u5165 HTTPS \u6587\u4EF6\u5939\u5730\u5740");
       await backup2("\u8FDE\u63A5\u4E91\u76D8\u524D");
       await device({ op: "link", address: url.href, user: v.user.trim(), secret: v.secret });
+      cached = void 0;
+      retryAfter = 0;
       base = null;
       meta.address = url.href;
       meta.hasBase = false;
@@ -2737,6 +2857,8 @@ function createSpace(host) {
     if (a === "unlink") return modal2("\u65AD\u5F00\u4E91\u76D8", "<p>\u6E05\u9664\u672C\u673A\u4E91\u76D8\u51ED\u636E\uFF0C\u4FDD\u7559\u5F53\u524D\u8BA1\u5212\u548C\u4E91\u7AEF\u6587\u4EF6\u3002</p>", async () => {
       if (pulling) throw Error("\u6B63\u5728\u540C\u6B65\uFF0C\u8BF7\u7A0D\u540E\u518D\u8BD5");
       await device({ op: "unlink" });
+      cached = void 0;
+      retryAfter = 0;
       base = null;
       meta.address = "";
       meta.peers = [];
@@ -2808,7 +2930,7 @@ function createSpace(host) {
   setInterval(() => {
     if (!document.hidden && Date.now() - last >= 9e4) cloud();
   }, 95e3);
-  return { panel, start, backup: backup2, changed, cloud, schedule, hasConflict: () => !!problem, lanConflict: (p) => {
+  return { panel, start, backup: backup2, changed, cloud, schedule, transferring: () => pulling, hasConflict: () => !!problem, lanConflict: (p) => {
     problem = p;
     refresh();
   }, clear: () => {
@@ -3552,6 +3674,34 @@ function initChat(host) {
   function saveWindows() {
     sessionStorage.setItem("nong-chat-windows", JSON.stringify({ ids: openIds, active: activeId }));
   }
+  let recording = false;
+  async function dictate(id) {
+    if (recording || !window.NongIOS?.voice || !find(id)) return;
+    recording = true;
+    const box = () => document.querySelector('[data-chat-draft="' + CSS.escape(id) + '"]');
+    box()?.blur();
+    try {
+      const { text: text2 } = await window.NongIOS.voice();
+      if (!text2?.trim() || !find(id)) return;
+      const d = draft(id), prefix = d.text && !/\s$/.test(d.text) ? "\n" : "";
+      const full = d.text + prefix + text2.trim();
+      if (full.length > 12e3) {
+        host.modal("\u542C\u5199\u6587\u5B57\u8D85\u51FA\u6D88\u606F\u4E0A\u9650", '<p>\u539F\u8349\u7A3F\u5DF2\u4FDD\u7559\u3002\u8BF7\u590D\u5236\u4E0B\u65B9\u6587\u5B57\uFF0C\u5206\u6BB5\u53D1\u9001\u3002</p><textarea readonly rows="7">' + esc2(text2) + "</textarea>", () => {
+        }, "\u5173\u95ED");
+        return;
+      }
+      d.text = full;
+      const el = box();
+      if (el) {
+        el.value = full;
+        el.setSelectionRange(full.length, full.length);
+        el.scrollTop = el.scrollHeight;
+      }
+      host.toast("\u542C\u5199\u5DF2\u586B\u5165\u8349\u7A3F\uFF0C\u786E\u8BA4\u540E\u518D\u53D1\u9001");
+    } finally {
+      recording = false;
+    }
+  }
   function refresh() {
     host.render();
   }
@@ -3675,7 +3825,7 @@ function initChat(host) {
   }
   function panel(s, compact2 = false) {
     const id = esc2(s.id), d = draft(s.id), busy2 = running.has(s.id), recent = recentMessages(s), oldCount = s.messages.length - recent.length;
-    return `<section class="chat-window ${folded.has(s.id) ? "minimized" : ""} ${activeId === s.id ? "is-active" : ""} ${compact2 ? "compact" : ""}" data-chat-window="${id}"><header class="chat-window-head"><button class="chat-name" data-chat-action="rename" data-session="${id}" aria-label="\u7F16\u8F91\u804A\u5929\u540D\u79F0\u4E0Ebot\u59D3\u540D"><span class="bot-avatar">${esc2((s.botName || "\u5C0F\u79BE").slice(0, 1))}</span><span><b>${esc2(s.botName || "\u5C0F\u79BE")}</b><small>${esc2(s.title)}</small></span></button><div><button data-chat-action="fold" data-session="${id}" aria-label="${folded.has(s.id) ? "\u5C55\u5F00" : "\u6536\u8D77"}\u804A\u5929\u7A97\u53E3">${folded.has(s.id) ? "\uFF0B" : "\u2212"}</button><button data-chat-action="close" data-session="${id}" aria-label="\u5173\u95ED\u804A\u5929\u7A97\u53E3">\xD7</button></div></header>${folded.has(s.id) ? "" : `<div class="chat-window-body"><div class="chat-toolbar"><span>${{ planning: "\u8BA1\u5212\u642D\u6863", coach: "Life coach", companion: "\u966A\u4F34\u804A\u5929" }[s.mode] || "\u966A\u4F34\u804A\u5929"}</span><button data-chat-action="compress" data-session="${id}" ${busy2 ? "disabled" : ""}>\u538B\u7F29\u4E0A\u4E0B\u6587</button><button data-chat-action="diary" data-session="${id}" ${busy2 ? "disabled" : ""}>\u751F\u6210\u65E5\u8BB0</button><button data-chat-action="delete" data-session="${id}" ${busy2 ? "disabled" : ""} aria-label="\u5220\u9664\u6B64\u4F1A\u8BDD">\u5220\u9664</button></div><div class="messages" data-chat-scroll="${id}" aria-live="polite">${s.summary ? `<details class="chat-summary"><summary>\u5DF2\u538B\u7F29 ${oldCount} \u6761\u5386\u53F2 \xB7 \u539F\u6587\u4ECD\u4FDD\u7559</summary><p class="preserve">${esc2(s.summary)}</p></details>` : ""}${oldCount ? `<details class="old-messages"><summary>\u5C55\u5F00 ${oldCount} \u6761\u539F\u59CB\u6D88\u606F${s.messages.slice(0, oldCount).some((m) => m.proposals?.some((p) => p.status === "pending")) ? " \xB7 \u542B\u5F85\u786E\u8BA4\u5EFA\u8BAE" : ""}</summary>${s.messages.slice(0, oldCount).map((m) => messageMarkup(m, s)).join("")}</details>` : ""}${recent.length ? recent.map((m) => messageMarkup(m, s)).join("") : `<div class="chat-welcome"><span>\u2727</span><h3>\u6211\u662F${esc2(s.botName || "\u5C0F\u79BE")}\uFF0C\u5F88\u9AD8\u5174\u966A\u4F60\u3002</h3><p>${esc2(greeting())}</p><div>${prompts.map(([key, title]) => `<button data-chat-action="start" data-session="${id}" data-key="${key}">${title} \u2197</button>`).join("")}</div></div>`}${busy2 ? `<div class="chat-thinking" role="status">\u2727 ${esc2(s.botName || "\u5C0F\u79BE")}${running.get(s.id) === "compress" ? "\u6B63\u5728\u6574\u7406\u5386\u53F2\u6458\u8981" : "\u6B63\u5728\u8BA4\u771F\u8BFB\u4F60\u7684\u8BB0\u5F55"}\u2026</div>` : ""}</div><form class="chat-compose" id="chat-form-${id}" data-chat-form="${id}"><div class="chat-draft-images">${d.images.map((img, i) => `<figure><img src="${esc2(img.dataUrl)}" alt="${esc2(img.name)}"><button type="button" data-chat-action="remove-image" data-session="${id}" data-index="${i}" aria-label="\u79FB\u9664\u56FE\u7247">\xD7</button></figure>`).join("")}</div><textarea name="prompt" data-chat-draft="${id}" aria-label="\u7ED9${esc2(s.botName || "\u5C0F\u79BE")}\u7684\u6D88\u606F" placeholder="\u8BA1\u5212\u3001\u5FC3\u4E8B\uFF0C\u6216\u4ECA\u5929\u7684\u4E00\u5F20\u7167\u7247\u2026" maxlength="12000">${esc2(d.text)}</textarea><div class="between"><div><button type="button" data-chat-action="attach" data-session="${id}" ${loadingImages.has(s.id) ? "disabled" : ""}>\uFF0B \u56FE\u7247</button><input type="file" accept="image/jpeg,image/png,image/webp" multiple hidden data-chat-files="${id}"><small>${loadingImages.has(s.id) ? "\u6B63\u5728\u5904\u7406\u56FE\u7247\u2026" : "\u6BCF\u6761\u6700\u591A 3 \u5F20"}</small></div><button class="primary" ${busy2 || loadingImages.has(s.id) ? "disabled" : ""}>${busy2 ? "\u601D\u8003\u4E2D\u2026" : "\u53D1\u9001 \u2197"}</button></div></form></div>`}</section>`;
+    return `<section class="chat-window ${folded.has(s.id) ? "minimized" : ""} ${activeId === s.id ? "is-active" : ""} ${compact2 ? "compact" : ""}" data-chat-window="${id}"><header class="chat-window-head"><button class="chat-name" data-chat-action="rename" data-session="${id}" aria-label="\u7F16\u8F91\u804A\u5929\u540D\u79F0\u4E0Ebot\u59D3\u540D"><span class="bot-avatar">${esc2((s.botName || "\u5C0F\u79BE").slice(0, 1))}</span><span><b>${esc2(s.botName || "\u5C0F\u79BE")}</b><small>${esc2(s.title)}</small></span></button><div><button data-chat-action="fold" data-session="${id}" aria-label="${folded.has(s.id) ? "\u5C55\u5F00" : "\u6536\u8D77"}\u804A\u5929\u7A97\u53E3">${folded.has(s.id) ? "\uFF0B" : "\u2212"}</button><button data-chat-action="close" data-session="${id}" aria-label="\u5173\u95ED\u804A\u5929\u7A97\u53E3">\xD7</button></div></header>${folded.has(s.id) ? "" : `<div class="chat-window-body"><div class="chat-toolbar"><span>${{ planning: "\u8BA1\u5212\u642D\u6863", coach: "Life coach", companion: "\u966A\u4F34\u804A\u5929" }[s.mode] || "\u966A\u4F34\u804A\u5929"}</span><button data-chat-action="compress" data-session="${id}" ${busy2 ? "disabled" : ""}>\u538B\u7F29\u4E0A\u4E0B\u6587</button><button data-chat-action="diary" data-session="${id}" ${busy2 ? "disabled" : ""}>\u751F\u6210\u65E5\u8BB0</button><button data-chat-action="delete" data-session="${id}" ${busy2 ? "disabled" : ""} aria-label="\u5220\u9664\u6B64\u4F1A\u8BDD">\u5220\u9664</button></div><div class="messages" data-chat-scroll="${id}" aria-live="polite">${s.summary ? `<details class="chat-summary"><summary>\u5DF2\u538B\u7F29 ${oldCount} \u6761\u5386\u53F2 \xB7 \u539F\u6587\u4ECD\u4FDD\u7559</summary><p class="preserve">${esc2(s.summary)}</p></details>` : ""}${oldCount ? `<details class="old-messages"><summary>\u5C55\u5F00 ${oldCount} \u6761\u539F\u59CB\u6D88\u606F${s.messages.slice(0, oldCount).some((m) => m.proposals?.some((p) => p.status === "pending")) ? " \xB7 \u542B\u5F85\u786E\u8BA4\u5EFA\u8BAE" : ""}</summary>${s.messages.slice(0, oldCount).map((m) => messageMarkup(m, s)).join("")}</details>` : ""}${recent.length ? recent.map((m) => messageMarkup(m, s)).join("") : `<div class="chat-welcome"><span>\u2727</span><h3>\u6211\u662F${esc2(s.botName || "\u5C0F\u79BE")}\uFF0C\u5F88\u9AD8\u5174\u966A\u4F60\u3002</h3><p>${esc2(greeting())}</p><div>${prompts.map(([key, title]) => `<button data-chat-action="start" data-session="${id}" data-key="${key}">${title} \u2197</button>`).join("")}</div></div>`}${busy2 ? `<div class="chat-thinking" role="status">\u2727 ${esc2(s.botName || "\u5C0F\u79BE")}${running.get(s.id) === "compress" ? "\u6B63\u5728\u6574\u7406\u5386\u53F2\u6458\u8981" : "\u6B63\u5728\u8BA4\u771F\u8BFB\u4F60\u7684\u8BB0\u5F55"}\u2026</div>` : ""}</div><form class="chat-compose" id="chat-form-${id}" data-chat-form="${id}"><div class="chat-draft-images">${d.images.map((img, i) => `<figure><img src="${esc2(img.dataUrl)}" alt="${esc2(img.name)}"><button type="button" data-chat-action="remove-image" data-session="${id}" data-index="${i}" aria-label="\u79FB\u9664\u56FE\u7247">\xD7</button></figure>`).join("")}</div><textarea name="prompt" data-chat-draft="${id}" aria-label="\u7ED9${esc2(s.botName || "\u5C0F\u79BE")}\u7684\u6D88\u606F" placeholder="\u8BA1\u5212\u3001\u5FC3\u4E8B\uFF0C\u6216\u4ECA\u5929\u7684\u4E00\u5F20\u7167\u7247\u2026" maxlength="12000">${esc2(d.text)}</textarea><div class="between"><div><button type="button" data-chat-action="attach" data-session="${id}" ${loadingImages.has(s.id) ? "disabled" : ""}>\uFF0B \u56FE\u7247</button>${window.NongIOS?.voice ? `<button type="button" class="voice-draft" aria-label="\u8BED\u97F3\u8F6C\u6587\u5B57" data-chat-action="voice" data-session="${id}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M9 22h6"/></svg>\u542C\u5199</button>` : ""}<input type="file" accept="image/jpeg,image/png,image/webp" multiple hidden data-chat-files="${id}"><small>${loadingImages.has(s.id) ? "\u6B63\u5728\u5904\u7406\u56FE\u7247\u2026" : "\u6BCF\u6761\u6700\u591A 3 \u5F20"}</small></div><button class="primary" ${busy2 || loadingImages.has(s.id) ? "disabled" : ""}>${busy2 ? "\u601D\u8003\u4E2D\u2026" : "\u53D1\u9001 \u2197"}</button></div></form></div>`}</section>`;
   }
   function view() {
     openIds = openIds.filter((x) => !!find(x));
@@ -3891,6 +4041,9 @@ function initChat(host) {
     const d = b.dataset, id = d.session;
     try {
       switch (d.chatAction) {
+        case "voice":
+          await dictate(id);
+          break;
         case "new":
           create();
           if (host.getPage() !== "coach") dock = true;
@@ -4452,7 +4605,7 @@ function settingsView() {
     device = JSON.parse(window.NongAndroid?.deviceStatus?.() || "{}");
   } catch {
   }
-  return `<div class="page-title settings-title"><div><span class="eyebrow">YOUR SPACE, YOUR WAY</span><h1>\u8BBE\u7F6E\u4E0E\u4E2A\u4EBA\u7A7A\u95F4</h1><p>\u8FDE\u63A5\u3001\u5916\u89C2\u4E0E\u6570\u636E\uFF0C\u5728\u8FD9\u91CC\u8F7B\u677E\u6253\u7406\u3002</p></div><span class="version-badge">v0.9.0</span></div><div class="settings-layout">${space.panel()}${themeSettings()}${planning.reviewSettings()}
+  return `<div class="page-title settings-title"><div><span class="eyebrow">YOUR SPACE, YOUR WAY</span><h1>\u8BBE\u7F6E\u4E0E\u4E2A\u4EBA\u7A7A\u95F4</h1><p>\u8FDE\u63A5\u3001\u5916\u89C2\u4E0E\u6570\u636E\uFF0C\u5728\u8FD9\u91CC\u8F7B\u677E\u6253\u7406\u3002</p></div><span class="version-badge">v0.9.1</span></div><div class="settings-layout">${space.panel()}${themeSettings()}${planning.reviewSettings()}
 <section class="card settings-card"><div class="settings-heading"><span class="settings-icon">\u2727</span><div><h2>AI \u6A21\u578B\u8FDE\u63A5</h2><p>\u4F7F\u7528\u4F60\u81EA\u5DF1\u7684\u6A21\u578B\u670D\u52A1</p></div><span class="status-pill">${settings?.ai.hasKey ? "\u5DF2\u4FDD\u5B58\u5BC6\u94A5" : "\u5F85\u914D\u7F6E"}</span></div><form id="settings-form"><label>API Base URL<input name="url" type="url" placeholder="https://\u4F60\u7684\u670D\u52A1\u5546/v1" value="${esc3(settings?.ai.url || "")}"></label><label>\u6A21\u578B\u540D\u79F0<input name="model" placeholder="\u670D\u52A1\u5546\u63D0\u4F9B\u7684\u6A21\u578B ID" value="${esc3(settings?.ai.model || "")}"></label><label>API Key<input name="key" type="password" autocomplete="off" placeholder="${settings?.ai.hasKey ? "\u5DF2\u4FDD\u5B58\uFF0C\u7559\u7A7A\u4FDD\u7559" : "\u586B\u5199\u5BC6\u94A5\uFF1B\u672C\u5730\u6A21\u578B\u53EF\u7559\u7A7A"}"></label><div class="settings-actions"><label class="inline"><input type="checkbox" name="clearKey">\u6E05\u9664\u5BC6\u94A5</label><button class="primary">\u4FDD\u5B58\u8FDE\u63A5</button></div></form><details class="settings-help"><summary>\u5BC6\u94A5\u4E0E\u4F1A\u8BDD\u5982\u4F55\u4FDD\u5B58</summary><p>${ios ? "\u72EC\u7ACB\u4F7F\u7528\u65F6\uFF0C\u5BC6\u94A5\u4FDD\u5B58\u5728\u8FD9\u53F0 iPad \u7684\u94A5\u5319\u4E32\u3002\u8FDE\u63A5\u7535\u8111\u540E\u4F7F\u7528\u7535\u8111\u4E0A\u7684\u6A21\u578B\u8BBE\u7F6E" : "\u72EC\u7ACB\u624B\u673A\u7248\u5BC6\u94A5\u7531 Android \u52A0\u5BC6\u4FDD\u5B58\uFF0C\u8FDE\u63A5\u7535\u8111\u65F6\u4FDD\u5B58\u5728\u4E2A\u4EBA\u670D\u52A1\u7AEF"}\uFF0C\u4E0D\u8FDB\u5165\u8BA1\u5212\u5907\u4EFD\u3002\u6BCF\u4E2A\u804A\u5929\u7A97\u53E3\u81EA\u52A8\u53D1\u9001\u72EC\u7ACB\u4F1A\u8BDD ID \u4E0E NongPlanner \u5BA2\u6237\u7AEF\u6807\u8BC6\u3002\u652F\u6301 Chat Completions \u534F\u8BAE\u3002</p></details></section>
 <section class="card settings-card"><div class="settings-heading"><span class="settings-icon">\u2194</span><div><h2>\u8BBE\u5907\u540C\u6B65</h2><p>${window.NongAndroid ? ios ? ios.status.remote ? "\u5DF2\u8FDE\u63A5 " + esc3(ios.status.remote) : "\u4EC5\u4FDD\u5B58\u5728\u6B64 iPad" : "\u672C\u5730\u72EC\u7ACB\u4F7F\u7528\uFF0C\u6216\u8FDE\u63A5\u7535\u8111" : "\u591A\u4E2A\u8BBE\u5907\u5171\u7528\u4E00\u4E2A\u4E2A\u4EBA\u7A7A\u95F4"}</p></div></div><div class="sync-banner">\u25CF ${esc3(syncStatus)}</div><div class="settings-actions">${window.NongAndroid ? '<button data-action="android-server">\u8FDE\u63A5\u7BA1\u7406</button>' : ""}<button data-action="sync">\u7ACB\u5373\u540C\u6B65</button><button data-action="show-token">\u914D\u5BF9\u5BC6\u94A5</button></div><form id="pair-form"><label>\u914D\u5BF9\u5BC6\u94A5<input name="token" type="password" autocomplete="off" placeholder="\u4ECE\u4E3B\u8BBE\u5907\u590D\u5236\u914D\u5BF9\u5BC6\u94A5" required></label><button>\u8FDE\u63A5\u6B64\u8BBE\u5907</button></form><details class="settings-help"><summary>\u4E86\u89E3\u8DE8\u8BBE\u5907\u540C\u6B65</summary><p>\u8FDE\u63A5\u76F8\u540C\u670D\u52A1\u5730\u5740\u4E0E\u5BC6\u94A5\u540E\uFF0C\u6BCF 15 \u79D2\u540C\u6B65\uFF1B\u79BB\u7EBF\u4FEE\u6539\u5728\u91CD\u65B0\u8FDE\u63A5\u540E\u4E0A\u4F20\u3002\u624B\u673A\u8FDE\u63A5\u7535\u8111\u65F6\u586B\u5199\u5C40\u57DF\u7F51 IP \u6216 HTTPS \u5730\u5740\u3002</p></details>${conflict ? `<div class="conflict"><b>\u5B58\u5728\u540C\u6B65\u51B2\u7A81</b>${space.hasConflict() ? '<button data-space="merge">\u67E5\u770B\u5E76\u5408\u5E76</button>' : '<button data-action="union">\u5408\u5E76\u4E24\u7AEF\u8BB0\u5F55</button>'}<p>\u5148\u5BFC\u51FA\u5907\u4EFD\uFF0C\u518D\u9009\u62E9\u4FDD\u7559\u7684\u7248\u672C\u3002</p><button data-action="remote">\u91C7\u7528\u670D\u52A1\u5668\u7248\u672C</button><button data-action="local">\u4FDD\u7559\u672C\u673A\u7248\u672C</button></div>` : ""}</section>
 <section class="card settings-card"><div class="settings-heading"><span class="settings-icon">\u25A6</span><div><h2>\u65E5\u5386\u4E0E\u63D0\u9192</h2><p>\u8BA9\u8BA1\u5212\u5728\u5408\u9002\u7684\u65F6\u5019\u51FA\u73B0</p></div></div>${window.NongAndroid ? `<div class="setting-item"><div><b>\u81EA\u52A8\u540C\u6B65\u7CFB\u7EDF\u65E5\u5386</b><p>\u5E26\u5177\u4F53\u65F6\u95F4\u7684\u8BA1\u5212\u81EA\u52A8\u5199\u5165</p></div><button role="switch" aria-checked="${!!device.calendar}" class="setting-switch" data-action="native-calendar">${device.calendar ? "\u5DF2\u5F00\u542F" : "\u5F00\u542F"}</button></div><div class="setting-item"><div><b>\u5FAA\u73AF\u4E60\u60EF\u901A\u77E5</b><p>\u5230\u671F\u540E\u63D0\u9192\uFF0C\u6253\u5361\u91CD\u65B0\u8BA1\u65F6</p></div><button role="switch" aria-checked="${!!device.notifications}" class="setting-switch" data-action="native-reminders">${device.notifications ? "\u5DF2\u5F00\u542F" : "\u5F00\u542F"}</button></div>` : ""}<details class="settings-help"><summary>\u65E5\u5386\u5BFC\u51FA\u4E0E\u8BA2\u9605</summary><p>\u5B9A\u65F6\u8BA1\u5212\u542B\u63D0\u524D 15 \u5206\u949F\u63D0\u9192\uFF1B\u8BA2\u9605\u9700\u8981\u53EF\u8BBF\u95EE\u7684 HTTPS \u5730\u5740\uFF0C\u65E5\u5386\u4FEE\u6539\u4E0D\u56DE\u5199\u3002\u5FAA\u73AF\u4E60\u60EF\u7684\u540E\u53F0\u68C0\u67E5\u53EF\u80FD\u53D7\u7CFB\u7EDF\u7701\u7535\u7B56\u7565\u5EF6\u8FDF\u3002</p><div class="settings-actions"><button data-action="download-calendar">\u5BFC\u51FA .ics</button><button data-action="calendar-url">\u8BA2\u9605\u5730\u5740</button></div></details></section>
@@ -4688,6 +4841,7 @@ var space = createSpace({
   visible: () => page === "settings",
   read: () => state,
   blocked: () => busy || conflict || ios?.switching || chat.isRunning() || saveFailed,
+  blockReason: () => conflict ? "\u8BF7\u5148\u5904\u7406\u8BBE\u5907\u540C\u6B65\u51B2\u7A81" : saveFailed ? "\u672C\u673A\u4FDD\u5B58\u5931\u8D25\uFF0C\u8BF7\u5148\u5BFC\u51FA\u5907\u4EFD" : chat.isRunning() ? "\u7B49\u5F85 AI \u56DE\u590D\u5B8C\u6210" : busy || ios?.switching ? "\u7B49\u5F85\u8BBE\u5907\u540C\u6B65\u5B8C\u6210\uFF0C\u8BF7\u68C0\u67E5\u7535\u8111\u8FDE\u63A5" : "",
   replace: (next) => change(() => state = next),
   flush: async () => {
     await storageQueue;
@@ -5066,7 +5220,9 @@ window.NongAndroid?.ready?.();
   await space.start();
   initialized = true;
   sync();
-  setInterval(sync, 15e3);
+  setInterval(() => {
+    if (dirty || !space.transferring()) sync();
+  }, 15e3);
 })();
 if (!window.NongAndroid && "serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {
 });

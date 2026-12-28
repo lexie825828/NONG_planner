@@ -187,6 +187,30 @@ final class InkEditor:UIViewController,PKCanvasViewDelegate {
     private let thickness=UIButton(type:.system),tip=UIButton(type:.system)
     private let convert=UIButton(type:.system)
     private var brush=0,color=0,widthIndex=1
+    private var previousPen=0
+    private let undoTap=UITapGestureRecognizer()
+    private var toolInUse=false
+    private var eraseStarted=false
+    private func selectBrush(_ index:Int){
+        if index != 3 && index != 4 {previousPen=index}
+        brush=index
+        updateTools()
+    }
+    func canvasViewDidBeginUsingTool(_ canvasView:PKCanvasView){
+        toolInUse=true
+        eraseStarted=brush==3
+    }
+    func canvasViewDidEndUsingTool(_ canvasView:PKCanvasView){
+        toolInUse=false
+        defer {eraseStarted=false}
+        if eraseStarted && brush==3 {selectBrush(previousPen)}
+    }
+    @objc private func undoStroke(){
+        guard !toolInUse, !canvas.isZooming, !canvas.isDragging,
+              let history=canvas.undoManager,history.canUndo else{return}
+        history.undo()
+        UISelectionFeedbackGenerator().selectionChanged()
+    }
     private var paletteButtons=[UIButton]()
     private var pending:DispatchWorkItem?
     private var dirty=false
@@ -204,6 +228,7 @@ final class InkEditor:UIViewController,PKCanvasViewDelegate {
         let drawing=try PKDrawing(data:value.drawing)
         super.init(nibName:nil,bundle:nil)
         if FileManager.default.fileExists(atPath:try InkBook.url(value.page.id).path){original=value.page.revision}
+        canvas.maximumSupportedContentVersion = .latest
         canvas.drawing=drawing
         paper.accent=colors[["blue":2,"green":3,"pink":4,"yellow":5][theme] ?? 1]
         modalPresentationStyle = .fullScreen
@@ -231,9 +256,9 @@ final class InkEditor:UIViewController,PKCanvasViewDelegate {
         })
     }
     private func updateTools(){
-        let pens=["钢笔","铅笔","荧光笔","橡皮","套索"]
+        let pens=["锋感钢笔","铅笔","荧光笔","橡皮","套索","经典钢笔","等宽笔"]
         tip.setTitle(pens[brush]+" ⌄",for:.normal)
-        toolMenu(tip,pens,brush){[weak self] i in self?.brush=i;self?.updateTools()}
+        toolMenu(tip,pens,brush){[weak self] i in self?.selectBrush(i)}
         let widths=["细","中","粗"]
         thickness.setTitle(widths[widthIndex]+" ⌄",for:.normal)
         toolMenu(thickness,widths,widthIndex){[weak self] i in self?.widthIndex=i;self?.updateTools()}
@@ -242,12 +267,23 @@ final class InkEditor:UIViewController,PKCanvasViewDelegate {
         toolMenu(palette,papers,record.page.paper){[weak self] i in
             self?.record.page.paper=i; self?.paper.kind=i; self?.paper.setNeedsDisplay(); self?.changed();self?.updateTools()
         }
-        for (i,b) in paletteButtons.enumerated() { b.setImage(UIImage(systemName:i==color && brush<3 ? "checkmark.circle.fill":"circle.fill"),for:.normal) }
+        for (i,b) in paletteButtons.enumerated() { b.setImage(UIImage(systemName:i==color && brush != 3 && brush != 4 ? "checkmark.circle.fill":"circle.fill"),for:.normal) }
         if brush==3 { canvas.tool=PKEraserTool(.vector) }
         else if brush==4 { canvas.tool=PKLassoTool() }
         else {
-            let type:PKInkingTool.InkType = brush == 2 ? .marker : (brush == 1 ? .pencil : .pen)
-            let width=CGFloat(brush==2 ? [10.0,18,28][widthIndex] : [1.5,3,6][widthIndex])
+            // Native fountain ink keeps Pencil pressure, direction and tapered ends live,
+            // without replacing the user's strokes or breaking PencilKit undo history.
+            let type:PKInkingTool.InkType
+            switch brush {
+            case 1: type = .pencil
+            case 2: type = .marker
+            case 5: type = .pen
+            case 6: type = .monoline
+            default: type = .fountainPen
+            }
+            let widths:[CGFloat] = brush==2 ? [10,18,28] : (brush==0 ? [2.5,4.5,7.5] : [1.5,3,6])
+            let range=type.validWidthRange
+            let width=min(range.upperBound,max(range.lowerBound,widths[widthIndex]))
             canvas.tool=PKInkingTool(type,color:colors[color],width:width)
         }
         mode.setTitle(canvas.drawingPolicy == .pencilOnly ? "仅用笔":"可手写",for:.normal)
@@ -281,7 +317,7 @@ final class InkEditor:UIViewController,PKCanvasViewDelegate {
         convert.setContentCompressionResistancePriority(.required,for:.horizontal)
         top.addArrangedSubview(convert)
         top.addArrangedSubview(button("导出 PDF","square.and.arrow.up"){[weak self] in self?.share()})
-        setup(back,"撤销","arrow.uturn.backward"){[weak self] in self?.canvas.undoManager?.undo()}
+        setup(back,"撤销","arrow.uturn.backward"){[weak self] in self?.undoStroke()}
         setup(forward,"重做","arrow.uturn.forward"){[weak self] in self?.canvas.undoManager?.redo()}
         setup(tip,"选笔"){};setup(thickness,"粗细"){};setup(palette,"纸张"){}
         setup(mode,"切换手指书写"){[weak self] in
@@ -296,11 +332,11 @@ final class InkEditor:UIViewController,PKCanvasViewDelegate {
         for (i,c) in colors.enumerated() {
             let b=button(["墨黑","朱红","蓝","松绿","紫","金黄"][i],"circle.fill"){[weak self] in
                 guard let self else{return}
-                self.color=i;if self.brush>2 {self.brush=0};self.updateTools()
+                self.color=i;self.selectBrush(self.previousPen)
             }
             b.tintColor=c;swatches.addArrangedSubview(b);paletteButtons.append(b)
         }
-        let erase=button("橡皮","eraser"){[weak self] in self?.brush=3;self?.updateTools()}
+        let erase=button("橡皮","eraser"){[weak self] in self?.selectBrush(3)}
         let add=button("加一页","plus.rectangle.on.rectangle"){[weak self] in self?.appendPage()}
         for v in [back,forward,tip,erase,thickness,swatches,palette,mode,add] as [UIView]{tools.addArrangedSubview(v)}
         strip.addSubview(tools)
@@ -308,10 +344,17 @@ final class InkEditor:UIViewController,PKCanvasViewDelegate {
         paper.isOpaque=true;paper.backgroundColor=UIColor(white:0.925,alpha:1)
         canvas.isOpaque=false;canvas.backgroundColor = .clear;canvas.drawingPolicy = .pencilOnly
         canvas.delegate=self;canvas.contentInsetAdjustmentBehavior = .never
+        undoTap.numberOfTouchesRequired=2
+        undoTap.numberOfTapsRequired=1
+        undoTap.allowedTouchTypes=[NSNumber(value:UITouch.TouchType.direct.rawValue)]
+        undoTap.addTarget(self,action:#selector(undoStroke))
+        // Keep taps independent of Pencil strokes. A pan or pinch wins over a tap.
+        if let pinch=canvas.pinchGestureRecognizer {undoTap.require(toFail:pinch)}
+        canvas.addGestureRecognizer(undoTap)
         canvas.maximumZoomScale=4
         canvas.alwaysBounceVertical=true
         let hint=UILabel();hint.textAlignment = .center;hint.font = .systemFont(ofSize:11)
-        hint.text="仅存本机  ·  双指缩放  ·  轻点标题改名  ·  横滑工具栏"
+        hint.text="双指轻点撤销  ·  捏合缩放  ·  擦完自动回笔  ·  横滑工具栏"
         hint.textColor = .secondaryLabel
         let area=view.safeAreaLayoutGuide
         for v in [top,strip,paper,canvas,hint] as [UIView]{view.addSubview(v);v.translatesAutoresizingMaskIntoConstraints=false}
@@ -465,15 +508,38 @@ final class InkEditor:UIViewController,PKCanvasViewDelegate {
     }
     #if targetEnvironment(simulator)
     func exerciseInk(_ first:Bool) throws {
+        guard undoTap.numberOfTouchesRequired==2,canvas.gestureRecognizers?.contains(undoTap)==true,
+              let ink=canvas.tool as? PKInkingTool, ink.inkType == .fountainPen else {throw PlannerError("Wrong ink or gesture")}
+        for pen in [0,1,2,5,6] {
+            color=2;widthIndex=2;selectBrush(pen)
+            guard let before=canvas.tool as? PKInkingTool else {throw PlannerError("No pen")}
+            selectBrush(3)
+            canvasViewDidBeginUsingTool(canvas)
+            guard canvas.tool is PKEraserTool else {throw PlannerError("Eraser not active")}
+            canvasViewDidEndUsingTool(canvas)
+            guard let after=canvas.tool as? PKInkingTool, before.inkType==after.inkType,
+                  before.color==after.color,before.width==after.width else {throw PlannerError("Eraser return mismatch")}
+        }
+        color=2;widthIndex=1;selectBrush(0)
+        if let manager=canvas.undoManager {
+            var triggered=false
+            manager.beginUndoGrouping()
+            manager.registerUndo(withTarget:self){_ in triggered=true}
+            manager.endUndoGrouping()
+            undoStroke()
+            guard triggered else {throw PlannerError("Two-finger undo failed")}
+        } else {throw PlannerError("Missing undo manager")}
         if first {
             let points=(0..<100).map { n -> PKStrokePoint in
                 let x=CGFloat(n)*2+115
                 let y=CGFloat(155+12*sin(Double(n)/7.0))
+                let force=CGFloat(sin(Double(n)*Double.pi/100))
+                let size=0.6+force*6
                 return PKStrokePoint(location:CGPoint(x:x,y:y),timeOffset:Double(n)/80,
-                                     size:CGSize(width:4,height:4),opacity:1,force:1,azimuth:0,altitude:1.57)
+                                     size:CGSize(width:size,height:size),opacity:1,force:force,azimuth:0,altitude:1.57)
             }
             let path=PKStrokePath(controlPoints:points,creationDate:Date())
-            canvas.drawing=PKDrawing(strokes:[PKStroke(ink:PKInk(.pen,color:colors[2]),path:path)])
+            canvas.drawing=PKDrawing(strokes:[PKStroke(ink:PKInk(.fountainPen,color:colors[2]),path:path)])
             changed();try save()
             let backup=try InkBook.archive()
             guard try InkBook.restore(backup)==0,pdf().count>1000 else {throw PlannerError("Export or duplicate import failed")}

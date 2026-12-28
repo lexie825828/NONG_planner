@@ -41,6 +41,8 @@ def saved_preferences(file):
 
 def exercise(udid, app, target):
     bundle = plistlib.loads((app/'Info.plist').read_bytes())['CFBundleIdentifier']
+    info=plistlib.loads((app/'Info.plist').read_bytes())
+    assert info['NSSpeechRecognitionUsageDescription'] and info['NSMicrophoneUsageDescription']
     sim('install',udid,str(app))
     data = Path(sim('get_app_container',udid,bundle,'data'))
     file = data/'Library/Application Support/planner.json'
@@ -87,6 +89,9 @@ def exercise(udid, app, target):
             raise RuntimeError('Missing ink after '+phase)
         if phase=='preview' and inks[0].read_bytes()!=original_ink:
             raise RuntimeError('Preview modified ink')
+        if phase!='preview':
+            assert not any(row['messages'] for row in json.loads(file.read_text())['state']['sessions'])
+            print('Fountain pen, undo action, eraser return and no auto-send verified',flush=True)
         print('Ink verified:',target,phase,flush=True)
         sim('terminate',udid,bundle)
         print(target,phase,'passed',flush=True)
