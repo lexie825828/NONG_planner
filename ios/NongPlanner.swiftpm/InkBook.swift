@@ -337,7 +337,7 @@ final class InkEditor:UIViewController,PKCanvasViewDelegate {
         else if brush==4 { canvas.tool=PKLassoTool() }
         else {
             let type:PKInkingTool.InkType = brush==1 ? .pencil : (brush==2 ? .marker : .pen)
-            let widths:[CGFloat] = brush==2 ? [10,18,28] : [1.5,3,6]
+            let widths:[CGFloat] = brush==2 ? [10,18,28] : (brush==0 ? PenSettings.baseWidths : [1.5,3,6])
             let range=type.validWidthRange
             let width=min(range.upperBound,max(range.lowerBound,widths[widthIndex]))
             canvas.tool=PKInkingTool(type,color:colors[color],width:width)
@@ -384,6 +384,13 @@ final class InkEditor:UIViewController,PKCanvasViewDelegate {
         convert.setContentCompressionResistancePriority(.required,for:.horizontal)
         top.addArrangedSubview(convert)
         top.addArrangedSubview(button("导出 PDF","square.and.arrow.up"){[weak self] in self?.share()})
+        #if targetEnvironment(simulator)
+        if ProcessInfo.processInfo.environment["NONG_SMOKE"]=="draw" {
+            mode.accessibilityIdentifier="pen-mode"
+            titleBox.accessibilityIdentifier="pen-check"
+            titleBox.accessibilityLabel="ink-0"
+        }
+        #endif
         setup(back,"撤销","arrow.uturn.backward"){[weak self] in self?.undoStroke()}
         setup(forward,"重做","arrow.uturn.forward"){[weak self] in guard let self,!self.input.writing else{return};self.canvas.undoManager?.redo()}
         setup(tip,"选笔"){};setup(thickness,"粗细"){};setup(palette,"纸张"){}
@@ -490,6 +497,11 @@ final class InkEditor:UIViewController,PKCanvasViewDelegate {
         changed()
     }
     private func changed(){
+        #if targetEnvironment(simulator)
+        if titleBox.accessibilityIdentifier=="pen-check" {
+            titleBox.accessibilityLabel="ink-\(canvas.drawing.strokes.count)"
+        }
+        #endif
         dirty=true;state.text="保存中…"
         pending?.cancel()
         let job=DispatchWorkItem{[weak self] in self?.flush()}
@@ -635,8 +647,8 @@ final class InkEditor:UIViewController,PKCanvasViewDelegate {
                           CGPoint(x:392,y:160),CGPoint(x:410,y:160),CGPoint(x:420,y:150)].enumerated(){
                 corner.add(PenSample(point:p,time:0.01*Double(i),pressure:nil))
             }
-            guard let stroke=corner.stroke(color:blue) else {throw PlannerError("Missing corner")}
-            commitPen(stroke)
+            guard let lastStroke=corner.stroke(color:blue) else {throw PlannerError("Missing corner")}
+            commitPen(lastStroke)
             try save()
             let backup=try InkBook.archive()
             guard try InkBook.restore(backup)==0,pdf().count>1000 else {throw PlannerError("Export or duplicate import failed")}

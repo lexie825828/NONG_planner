@@ -141,6 +141,19 @@ def main():
                 try:
                     app=build(udid,target,Path(derived)/target)
                     exercise(udid,app,target)
+                    if target=='xcode':
+                        result=Path(derived)/'pen.xcresult'
+                        try:
+                            subprocess.run(['xcodebuild','-project','NongPlanner.xcodeproj','-scheme','NongPlanner',
+                                '-destination','id='+udid,'-derivedDataPath',str(Path(derived)/target),
+                                '-resultBundlePath',str(result),'-parallel-testing-enabled','NO',
+                                '-only-testing:PenUITests','test'],cwd=IOS,check=True,timeout=450)
+                        finally:
+                            (ART/'ui').mkdir(exist_ok=True)
+                            sim('io',udid,'screenshot',str(ART/'ui'/'touch-screen.png'))
+                            subprocess.run(['xcrun','xcresulttool','export','attachments','--path',str(result),
+                                '--output-path',str(ART/'touch')],check=False,timeout=60)
+                        print('Finger drag, tap, undo and redo passed',flush=True)
                 except Exception as error:
                     failures.append(target)
                     print(target,'check failed:',str(error)[:900],flush=True)

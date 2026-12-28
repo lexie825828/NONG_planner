@@ -11,6 +11,8 @@ enum PenSettings {
     static let speedAlpha:CGFloat = 0.30
     static let widthAlpha:CGFloat = 0.40
     static let pressureWeight:CGFloat = 0.60
+    static let speedFast:CGFloat = 850
+    static let maxTailFraction:CGFloat = 0.25
     static let speedKnee:CGFloat = 480     // pt/s, half speed response
     static let pressureFull:CGFloat = 0.65 // fraction of maximumPossibleForce
     static let minWidth:CGFloat = 0.45
@@ -67,7 +69,7 @@ struct PenEngine {
         var strength=slow
         if let force {strength+=Tune.pressureWeight*(force-slow)}
         let target=base*(Tune.minWidth+(Tune.maxWidth-Tune.minWidth)*strength)
-        let alpha=Tune.positionSlow+(Tune.positionFast-Tune.positionSlow)*min(1,v/850)
+        let alpha=Tune.positionSlow+(Tune.positionFast-Tune.positionSlow)*min(1,v/Tune.speedFast)
         var point=sample.point
         var width=target
         if let prev=knots.last {
@@ -91,8 +93,8 @@ struct PenEngine {
         guard final else{return path}
         var length:CGFloat=0
         for i in 1..<path.count {length+=path[i].distance(to:path[i-1])}
-        if length<base*0.45 {return [end]}
-        let span=min(Tune.tailLength,length*0.25)
+        if length==0 {return [end]}
+        let span=min(Tune.tailLength,length*Tune.maxTailFraction)
         guard span>0,Tune.tailTime>0 else{return path}
         // Both time and distance bound the easing. Interpolate the start of
         // the tail inside a sparse segment instead of thinning its whole length.
@@ -149,7 +151,11 @@ struct PenEngine {
         let path=CGMutablePath()
         var nodes=[PenKnot]()
         for p in points {
-            if nodes.last?.point==p.point {nodes[nodes.count-1]=p}
+            if let old=nodes.last,old.point==p.point {
+                // A stationary lift may repeat an exact coordinate. Preserve
+                // the union of both circular footprints at the shared center.
+                nodes[nodes.count-1].width=max(old.width,p.width)
+            }
             else {nodes.append(p)}
         }
         guard let first=nodes.first else{return path}
@@ -170,6 +176,8 @@ struct PenEngine {
                 let left=CGPoint(x:a.point.x+nx*a.width/2,y:a.point.y+ny*a.width/2)
                 if k==0 {
                     if step>0 {path.move(to:left)}
+                } else if abs(angle-previous)<0.00001 {
+                    path.addLine(to:left)
                 } else if sin(angle-previous)<0 || cos(angle-previous) < -0.9999 {
                     path.addArc(center:a.point,radius:a.width/2,startAngle:previous,endAngle:angle,clockwise:true)
                 } else {
@@ -231,7 +239,7 @@ final class PenInput: UIGestureRecognizer {
     private var origin=CGPoint.zero
     private var ink:UIColor = .black
     private var pressureReference:CGFloat?
-    private var hasPressure=false
+    private var hasPressure=false // once detected, even a steady pen can vary widths by pressure
     var writing:Bool {pen != nil}
 
     private func read(_ touch:UITouch,_ event:UIEvent,ended:Bool){
@@ -303,7 +311,7 @@ final class PenInput: UIGestureRecognizer {
     }
     override func reset(){
         if pen != nil {preview?(nil,ink)}
-        pen=nil;contact=nil;pressureReference=nil;hasPressure=false
+        pen=nil;contact=nil;pressureReference=nil
         super.reset()
     }
 }
@@ -341,4 +349,3 @@ extension PenEngine {
     }
 }
 #endif
-

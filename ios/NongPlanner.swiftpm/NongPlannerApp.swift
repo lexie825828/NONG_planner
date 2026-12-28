@@ -275,6 +275,11 @@ final class PlannerController: UIViewController, WKScriptMessageHandlerWithReply
             notice.isHidden = true
             resume()
             #if targetEnvironment(simulator)
+            if ProcessInfo.processInfo.environment["NONG_SMOKE"]=="draw" {
+                let item=try InkBook.open(["key":"free","title":"Touch test","new":true])
+                let editor=try InkEditor(item,theme:"blue"){_ in}
+                present(editor,animated:false)
+            }
             if let phase = ProcessInfo.processInfo.environment["NONG_SMOKE"], ["first","relaunch","preview"].contains(phase) {
                 runUITest(phase)
             }

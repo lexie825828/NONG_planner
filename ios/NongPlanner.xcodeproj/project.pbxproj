@@ -4,6 +4,16 @@
  classes = {};
  objectVersion = 56;
  objects = {
+        F00000000000000000000001 = {isa = PBXNativeTarget; buildConfigurationList = F00000000000000000000002; buildPhases = (F00000000000000000000003,); buildRules = (); dependencies = (F00000000000000000000004,); name = PenUITests; productName = PenUITests; productReference = F00000000000000000000005; productType = "com.apple.product-type.bundle.ui-testing"; };
+        F00000000000000000000002 = {isa = XCConfigurationList; buildConfigurations = (F00000000000000000000006,F00000000000000000000007,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+        F00000000000000000000003 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (F00000000000000000000008,); runOnlyForDeploymentPostprocessing = 0; };
+        F00000000000000000000004 = {isa = PBXTargetDependency; target = E00000000000000000000002; targetProxy = F0000000000000000000000A; };
+        F00000000000000000000005 = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PenUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+        F00000000000000000000006 = {isa = XCBuildConfiguration; buildSettings = { GENERATE_INFOPLIST_FILE = YES; PRODUCT_BUNDLE_IDENTIFIER = com.lexie825828.nongplanner.PenUITests; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; TEST_TARGET_NAME = NongPlanner; }; name = Debug; };
+        F00000000000000000000007 = {isa = XCBuildConfiguration; buildSettings = { GENERATE_INFOPLIST_FILE = YES; PRODUCT_BUNDLE_IDENTIFIER = com.lexie825828.nongplanner.PenUITests; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; TEST_TARGET_NAME = NongPlanner; }; name = Release; };
+        F00000000000000000000008 = {isa = PBXBuildFile; fileRef = F00000000000000000000009; };
+        F00000000000000000000009 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PenUITests.swift; sourceTree = "<group>"; };
+        F0000000000000000000000A = {isa = PBXContainerItemProxy; containerPortal = E00000000000000000000001; proxyType = 1; remoteGlobalIDString = E00000000000000000000002; remoteInfo = NongPlanner; };
         E0000000000000000000006C = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceDraft.swift; sourceTree = "<group>"; };
         E0000000000000000000006D = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PenEngine.swift; sourceTree = "<group>"; };
         E000000000000000000000D0 = {isa = PBXBuildFile; fileRef = E0000000000000000000006C; };
@@ -24,11 +34,11 @@
 		E000000000000000000000CC = {isa = PBXBuildFile; fileRef = E00000000000000000000068; };
 		E00000000000000000000069 = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		E000000000000000000000CD = {isa = PBXBuildFile; fileRef = E00000000000000000000069; };
-		E00000000000000000000001 = {isa = PBXProject; attributes = { BuildIndependentTargetsInParallel = YES; LastSwiftUpdateCheck = 1600; LastUpgradeCheck = 1600; TargetAttributes = { E00000000000000000000002 = {CreatedOnToolsVersion = 16.0; ProvisioningStyle = Automatic; }; }; }; buildConfigurationList = E00000000000000000000014; compatibilityVersion = "Xcode 14.0"; developmentRegion = zh-Hans; hasScannedForEncodings = 0; knownRegions = (en, Base, "zh-Hans",); mainGroup = E00000000000000000000003; productRefGroup = E00000000000000000000005; projectDirPath = ""; projectRoot = ""; targets = (E00000000000000000000002, ); };
+		E00000000000000000000001 = {isa = PBXProject; attributes = { BuildIndependentTargetsInParallel = YES; LastSwiftUpdateCheck = 1600; LastUpgradeCheck = 1600; TargetAttributes = { E00000000000000000000002 = {CreatedOnToolsVersion = 16.0; ProvisioningStyle = Automatic; }; }; }; buildConfigurationList = E00000000000000000000014; compatibilityVersion = "Xcode 14.0"; developmentRegion = zh-Hans; hasScannedForEncodings = 0; knownRegions = (en, Base, "zh-Hans",); mainGroup = E00000000000000000000003; productRefGroup = E00000000000000000000005; projectDirPath = ""; projectRoot = ""; targets = (F00000000000000000000001, E00000000000000000000002, ); };
 		E00000000000000000000002 = {isa = PBXNativeTarget; buildConfigurationList = E00000000000000000000015; buildPhases = (E0000000000000000000000A, E0000000000000000000000B, E0000000000000000000000C, ); buildRules = (); dependencies = (); name = NongPlanner; productName = NongPlanner; productReference = E00000000000000000000006; productType = "com.apple.product-type.application"; };
-		E00000000000000000000003 = {isa = PBXGroup; children = (E00000000000000000000004, E00000000000000000000007, E00000000000000000000005, ); sourceTree = "<group>"; };
+		E00000000000000000000003 = {isa = PBXGroup; children = (F00000000000000000000009, E00000000000000000000004, E00000000000000000000007, E00000000000000000000005, ); sourceTree = "<group>"; };
 		E00000000000000000000004 = {isa = PBXGroup; children = (E00000000000000000000064, E00000000000000000000065, E00000000000000000000066, E0000000000000000000006A, E0000000000000000000006B, E0000000000000000000006C, E0000000000000000000006D, E00000000000000000000067, E00000000000000000000068, E00000000000000000000069, ); path = NongPlanner.swiftpm; sourceTree = "<group>"; };
-		E00000000000000000000005 = {isa = PBXGroup; children = (E00000000000000000000006, ); name = Products; sourceTree = "<group>"; };
+		E00000000000000000000005 = {isa = PBXGroup; children = (F00000000000000000000005, E00000000000000000000006, ); name = Products; sourceTree = "<group>"; };
 		E00000000000000000000006 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = NongPlanner.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		E00000000000000000000007 = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		E0000000000000000000000A = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (E000000000000000000000C8, E000000000000000000000C9, E000000000000000000000CA, E000000000000000000000CE, E000000000000000000000CF, E000000000000000000000D0, E000000000000000000000D1, ); runOnlyForDeploymentPostprocessing = 0; };
