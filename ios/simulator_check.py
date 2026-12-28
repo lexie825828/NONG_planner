@@ -105,11 +105,9 @@ def build(udid,target,derived):
     args=['-project','NongPlanner.xcodeproj','-scheme','NongPlanner']
     if target=='swiftpm':
         cwd=IOS/'NongPlanner.swiftpm'
-        listing=subprocess.check_output(['xcodebuild','-list','-json'],cwd=cwd,text=True,timeout=160)
-        print(listing[:1200],flush=True)
-        info=json.loads(listing)
-        names=next(v['schemes'] for v in info.values() if isinstance(v,dict) and v.get('schemes'))
-        args=['-scheme',next((n for n in names if n=='Nong Planner'),names[0])]
+        # Use the package name directly. A cold Xcode scheme listing can
+        # take several minutes before the actual simulator build even starts.
+        args=['-scheme','NongPlanner']
     subprocess.run(['xcodebuild',*args,'-configuration','Debug','-sdk','iphonesimulator',
                     '-destination','id='+udid,'-derivedDataPath',str(derived),'build'],
                     cwd=cwd,check=True,timeout=780)
