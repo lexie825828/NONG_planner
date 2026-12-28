@@ -173,6 +173,57 @@ final class InkPaper:UIView {
     }
 }
 
+// PencilKit handles the live stroke, including pressure and predicted touches.
+// Ease only its final few paper points, independent of zoom and sampling rate.
+private enum PenLift {
+    static func tapered(_ stroke:PKStroke) -> PKStroke? {
+        let path=stroke.path
+        guard stroke.ink.inkType == .pen,stroke.mask == nil,path.count>=2,
+              let tip=path.last else{return nil}
+        let width=max(tip.size.width,tip.size.height)
+        guard width>0.4 else{return nil}
+        let limit=min(22,max(7,width*3.5))
+        var distances:[CGFloat]=[0]
+        var length:CGFloat=0
+        var previous=tip.location
+        for point in path.reversed().dropFirst() {
+            length+=hypot(point.location.x-previous.x,point.location.y-previous.y)
+            distances.append(length)
+            previous=point.location
+            if length>=limit*4 {break}
+        }
+        // Preserve dots and short ticks. Long strokes keep at least 72% untouched.
+        guard length>max(4,width*1.25) else{return nil}
+        let span=min(limit,length*0.28)
+        let strength=min(1,length/max(12,width*3))
+        let floorRatio=1-0.83*strength
+        var points=Array(path)
+        // A quick straight flick may contain just two samples. Keep the body
+        // at full width by adding a shoulder on this same line.
+        if distances[1]>span*1.5 {
+            let a=points[points.count-2],t=1-span/distances[1]
+            let pos=CGPoint(x:a.location.x+(tip.location.x-a.location.x)*t,
+                            y:a.location.y+(tip.location.y-a.location.y)*t)
+            let size=CGSize(width:a.size.width+(tip.size.width-a.size.width)*t,
+                            height:a.size.height+(tip.size.height-a.size.height)*t)
+            points.insert(PKStrokePoint(location:pos,timeOffset:a.timeOffset+(tip.timeOffset-a.timeOffset)*Double(t),
+                          size:size,opacity:tip.opacity,force:tip.force,azimuth:tip.azimuth,altitude:tip.altitude),at:points.count-1)
+        }
+        for (offset,d) in distances.enumerated() {
+            if d>=span {break}
+            let i=points.count-1-offset,p=points[i]
+            let t=d/span
+            let scale=floorRatio+(1-floorRatio)*t*t*(3-2*t)
+            let size=CGSize(width:p.size.width*scale,height:p.size.height*scale)
+            points[i]=PKStrokePoint(location:p.location,timeOffset:p.timeOffset,size:size,
+                                    opacity:p.opacity,force:p.force,azimuth:p.azimuth,altitude:p.altitude)
+        }
+        var result=stroke
+        result.path=PKStrokePath(controlPoints:points,creationDate:path.creationDate)
+        return result
+    }
+}
+
 @MainActor
 final class InkEditor:UIViewController,PKCanvasViewDelegate {
     var record:InkRecord
@@ -191,23 +242,56 @@ final class InkEditor:UIViewController,PKCanvasViewDelegate {
     private let undoTap=UITapGestureRecognizer()
     private var toolInUse=false
     private var eraseStarted=false
+    private var penStart:Int?
+    private var penSequence=0
+    private func finishPen(){
+        // PencilKit may commit the path either before or just after tool-end.
+        guard !toolInUse,let start=penStart else{return}
+        var drawing=canvas.drawing
+        let strokes=drawing.strokes
+        guard strokes.count>start else{return}
+        penStart=nil
+        guard strokes.count==start+1,let last=strokes.last,
+              let tapered=PenLift.tapered(last) else{return}
+        drawing.strokes[start]=tapered
+        // Preserve the stroke identity and PencilKit's single-step undo.
+        let history=canvas.undoManager
+        let enabled=history?.isUndoRegistrationEnabled == true
+        if enabled {history?.disableUndoRegistration()}
+        defer {if enabled {history?.enableUndoRegistration()}}
+        canvas.drawing=drawing
+        changed()
+    }
     private func selectBrush(_ index:Int){
         if index != 3 && index != 4 {previousPen=index}
         brush=index
         updateTools()
     }
     func canvasViewDidBeginUsingTool(_ canvasView:PKCanvasView){
+        finishPen()
+        penSequence+=1
+        penStart=brush==0 ? canvasView.drawing.strokes.count : nil
         toolInUse=true
         eraseStarted=brush==3
     }
     func canvasViewDidEndUsingTool(_ canvasView:PKCanvasView){
         toolInUse=false
+        finishPen()
+        if penStart != nil {
+            let sequence=penSequence
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.15){[weak self] in
+                guard let self,self.penSequence==sequence else{return}
+                self.finishPen()
+                self.penStart=nil
+            }
+        }
         defer {eraseStarted=false}
         if eraseStarted && brush==3 {selectBrush(previousPen)}
     }
     @objc private func undoStroke(){
         guard !toolInUse, !canvas.isZooming, !canvas.isDragging,
               let history=canvas.undoManager,history.canUndo else{return}
+        penStart=nil
         history.undo()
         UISelectionFeedbackGenerator().selectionChanged()
     }
@@ -256,7 +340,7 @@ final class InkEditor:UIViewController,PKCanvasViewDelegate {
         })
     }
     private func updateTools(){
-        let pens=["锋感钢笔","铅笔","荧光笔","橡皮","套索","经典钢笔","等宽笔"]
+        let pens=["钢笔","铅笔","荧光笔","橡皮","套索"]
         tip.setTitle(pens[brush]+" ⌄",for:.normal)
         toolMenu(tip,pens,brush){[weak self] i in self?.selectBrush(i)}
         let widths=["细","中","粗"]
@@ -271,17 +355,8 @@ final class InkEditor:UIViewController,PKCanvasViewDelegate {
         if brush==3 { canvas.tool=PKEraserTool(.vector) }
         else if brush==4 { canvas.tool=PKLassoTool() }
         else {
-            // Native fountain ink keeps Pencil pressure, direction and tapered ends live,
-            // without replacing the user's strokes or breaking PencilKit undo history.
-            let type:PKInkingTool.InkType
-            switch brush {
-            case 1: type = .pencil
-            case 2: type = .marker
-            case 5: type = .pen
-            case 6: type = .monoline
-            default: type = .fountainPen
-            }
-            let widths:[CGFloat] = brush==2 ? [10,18,28] : (brush==0 ? [2.5,4.5,7.5] : [1.5,3,6])
+            let type:PKInkingTool.InkType = brush==1 ? .pencil : (brush==2 ? .marker : .pen)
+            let widths:[CGFloat] = brush==2 ? [10,18,28] : [1.5,3,6]
             let range=type.validWidthRange
             let width=min(range.upperBound,max(range.lowerBound,widths[widthIndex]))
             canvas.tool=PKInkingTool(type,color:colors[color],width:width)
@@ -318,7 +393,7 @@ final class InkEditor:UIViewController,PKCanvasViewDelegate {
         top.addArrangedSubview(convert)
         top.addArrangedSubview(button("导出 PDF","square.and.arrow.up"){[weak self] in self?.share()})
         setup(back,"撤销","arrow.uturn.backward"){[weak self] in self?.undoStroke()}
-        setup(forward,"重做","arrow.uturn.forward"){[weak self] in self?.canvas.undoManager?.redo()}
+        setup(forward,"重做","arrow.uturn.forward"){[weak self] in self?.penStart=nil;self?.canvas.undoManager?.redo()}
         setup(tip,"选笔"){};setup(thickness,"粗细"){};setup(palette,"纸张"){}
         setup(mode,"切换手指书写"){[weak self] in
             guard let self else{return}
@@ -403,7 +478,10 @@ final class InkEditor:UIViewController,PKCanvasViewDelegate {
     }
     func scrollViewDidScroll(_ scrollView:UIScrollView){alignPaper()}
     func scrollViewDidZoom(_ scrollView:UIScrollView){alignPaper()}
-    func canvasViewDrawingDidChange(_ canvasView:PKCanvasView){changed()}
+    func canvasViewDrawingDidChange(_ canvasView:PKCanvasView){
+        if !toolInUse && penStart != nil {finishPen()}
+        changed()
+    }
     private func appendPage(){
         guard record.page.pageCount<30 else {warn("每册最多 30 页，请新建手记。");return}
         record.page.pageCount+=1;syncSize()
@@ -509,8 +587,9 @@ final class InkEditor:UIViewController,PKCanvasViewDelegate {
     #if targetEnvironment(simulator)
     func exerciseInk(_ first:Bool) throws {
         guard undoTap.numberOfTouchesRequired==2,canvas.gestureRecognizers?.contains(undoTap)==true,
-              let ink=canvas.tool as? PKInkingTool, ink.inkType == .fountainPen else {throw PlannerError("Wrong ink or gesture")}
-        for pen in [0,1,2,5,6] {
+              let ink=canvas.tool as? PKInkingTool, ink.inkType == .pen,
+              tip.menu?.children.map({$0.title}) == ["钢笔","铅笔","荧光笔","橡皮","套索"] else {throw PlannerError("Wrong ink or gesture")}
+        for pen in [0,1,2] {
             color=2;widthIndex=2;selectBrush(pen)
             guard let before=canvas.tool as? PKInkingTool else {throw PlannerError("No pen")}
             selectBrush(3)
@@ -533,18 +612,36 @@ final class InkEditor:UIViewController,PKCanvasViewDelegate {
             let points=(0..<100).map { n -> PKStrokePoint in
                 let x=CGFloat(n)*2+115
                 let y=CGFloat(155+12*sin(Double(n)/7.0))
-                let force=CGFloat(sin(Double(n)*Double.pi/100))
-                let size=0.6+force*6
+                let force:CGFloat=0.8
+                let size:CGFloat=5
                 return PKStrokePoint(location:CGPoint(x:x,y:y),timeOffset:Double(n)/80,
                                      size:CGSize(width:size,height:size),opacity:1,force:force,azimuth:0,altitude:1.57)
             }
             let path=PKStrokePath(controlPoints:points,creationDate:Date())
-            canvas.drawing=PKDrawing(strokes:[PKStroke(ink:PKInk(.fountainPen,color:colors[2]),path:path)])
+            let stroke=PKStroke(ink:PKInk(.pen,color:colors[2]),path:path)
+            let dot=PKStroke(ink:stroke.ink,path:PKStrokePath(controlPoints:Array(points.prefix(2)),creationDate:Date()))
+            let flick=PKStroke(ink:stroke.ink,path:PKStrokePath(controlPoints:[points[0],points[99]],creationDate:Date()))
+            let marker=PKStroke(ink:PKInk(.marker,color:colors[2]),path:path)
+            guard PenLift.tapered(dot)==nil,PenLift.tapered(marker)==nil,
+                  PenLift.tapered(flick)?.path.count==3 else {throw PlannerError("Wrong pen filtering")}
+            canvasViewDidBeginUsingTool(canvas)
+            canvas.drawing=PKDrawing(strokes:[stroke])
+            canvasViewDidEndUsingTool(canvas)
+            canvasViewDrawingDidChange(canvas)
+            guard let result=canvas.drawing.strokes.last?.path,result.count==100,
+                  result[99].size.width<1.5,result[99].size.width>0.5,
+                  result[96].size.width>result[99].size.width,
+                  result[96].size.width<result[80].size.width,
+                  abs(result[80].size.width-5)<0.1,
+                  abs(result[99].location.x-points[99].location.x)<0.1,
+                  abs(result[99].location.y-points[99].location.y)<0.1 else {throw PlannerError("Wrong pen taper")}
             changed();try save()
             let backup=try InkBook.archive()
             guard try InkBook.restore(backup)==0,pdf().count>1000 else {throw PlannerError("Export or duplicate import failed")}
         }
-        guard canvas.drawing.strokes.count==1,try InkBook.pages().count==1 else { throw PlannerError("Missing ink after relaunch") }
+        guard canvas.drawing.strokes.count==1,let saved=canvas.drawing.strokes.first,
+              saved.ink.inkType == .pen,(saved.path.last?.size.width ?? 5)<1.5,
+              try InkBook.pages().count==1 else { throw PlannerError("Missing ink after relaunch") }
     }
     #endif
 }

@@ -11,7 +11,7 @@ let package = Package(
             targets: ["AppModule"],
             bundleIdentifier: "com.lexie825828.nongplanner",
             displayVersion: "0.9.1",
-            bundleVersion: "4",
+            bundleVersion: "5",
             appIcon: .asset("AppIcon"),
             supportedDeviceFamilies: [.pad, .phone],
             supportedInterfaceOrientations: [

@@ -91,7 +91,7 @@ def exercise(udid, app, target):
             raise RuntimeError('Preview modified ink')
         if phase!='preview':
             assert not any(row['messages'] for row in json.loads(file.read_text())['state']['sessions'])
-            print('Fountain pen, undo action, eraser return and no auto-send verified',flush=True)
+            print('Pen taper, dot preservation, undo action, eraser return and no auto-send verified',flush=True)
         print('Ink verified:',target,phase,flush=True)
         sim('terminate',udid,bundle)
         print(target,phase,'passed',flush=True)
