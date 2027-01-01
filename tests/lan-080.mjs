@@ -1,0 +1,34 @@
+import {createRequire} from 'node:module';
+import {spawn} from 'node:child_process';
+import {mkdtempSync} from 'node:fs';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+const {webkit}=createRequire(import.meta.url)('playwright');
+const dir=mkdtempSync(path.resolve('tmp/lan-080-')),url='http://127.0.0.1:24928';
+const proc=spawn(process.execPath,['server.mjs'],{env:{...process.env,PORT:'24928',DATA_DIR:dir},stdio:'pipe'});
+await new Promise((r,j)=>{proc.stdout.once('data',r);proc.once('exit',j)});
+let b;
+try{
+ const token=(await(await fetch(url+'/api/bootstrap')).json()).token;
+ const headers={Authorization:'Bearer '+token,'Content-Type':'application/json'};
+ const read=async()=>await (await fetch(url+'/api/state',{headers})).json();
+ const edit=async fn=>{const v=await read();fn(v.state);assert.equal((await fetch(url+'/api/state',{headers,method:'PUT',body:JSON.stringify(v)})).status,200)};
+ const wait=ms=>new Promise(r=>setTimeout(r,ms));
+ const errors=[];b=await webkit.launch();const p=await b.newPage();p.setDefaultTimeout(4500);p.on('pageerror',e=>errors.push(e.message));
+ await p.goto(url);await p.waitForSelector('.overview-grid');await wait(800);
+ await p.click('[data-action=add-task]');await p.fill('#modal [name=title]','原稿');await p.click('#modal .modal-actions .primary');await wait(700);
+ const task=()=>p.click('[data-edit]');const submit=()=>p.click('#modal .modal-actions .primary');
+ await task();await p.fill('#modal [name=title]','本机');await edit(s=>{s.tasks[0].note='对方的备注';s.memories.push({id:'test',text:'legacy'})});
+ await submit();await wait(1800);
+ let s=(await read()).state;assert.equal(s.tasks[0].note,'对方的备注');assert.equal(s.tasks[0].title,'本机');assert.equal(s.memories.length,1);
+ console.log('LAN 409: merged fields + preserved memory');
+ await task();await p.fill('#modal [name=title]','修改A');await edit(s=>s.tasks[0].title='修改B');await submit();await wait(1100);
+ assert.equal((await read()).state.tasks[0].title,'修改B');await p.click('nav [data-page=settings]');await wait(500);await p.locator('[data-space=merge]').first().click();
+ await p.waitForSelector('.np-diff');assert.match(await p.innerText('.np-diff'),/修改A/);assert.match(await p.innerText('.np-diff'),/修改B/);await p.screenshot({path:'output/080-conflict.png'});
+ await p.check('.np-diff input[value=local]');await submit();await wait(1200);
+ assert.equal((await read()).state.tasks[0].title,'修改A');assert.deepEqual(errors,[]);console.log('same field: remote unchanged until explicit choice; persisted decision');
+ await p.click('nav [data-page=today]');await task();p.once('dialog',d=>d.accept());
+ await p.click('[data-delete-type=tasks]');await wait(1100);assert.equal((await read()).state.tasks.length,0);
+ await p.click('nav [data-page=settings]');await wait(500);await p.click('[data-space=trash]');await p.click('[data-history]');await p.selectOption('#modal select[name=pick]','0');await submit();await wait(750);
+ assert.equal((await read()).state.tasks[0].title,'修改A');console.log('trash -> single item restored with latest content');
+}finally{await b?.close();proc.kill()}

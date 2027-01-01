@@ -67,6 +67,10 @@ public class MainActivity extends Activity {
     web.setWebChromeClient(new WebChromeClient(){
       @Override public boolean onShowFileChooser(WebView view,ValueCallback<Uri[]> callback,FileChooserParams params){
         if(picker!=null)picker.onReceiveValue(null);picker=callback;
+        if(params.isCaptureEnabled()){
+          try{startActivityForResult(new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE),12);return true;}
+          catch(Exception ignored){}
+        }
         Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT);intent.addCategory(Intent.CATEGORY_OPENABLE);intent.setType("*/*");
         String[] types=params.getAcceptTypes();if(types!=null&&types.length>0&&!types[0].isEmpty()){String[] accepted=android.text.TextUtils.join(",",types).split(",");intent.putExtra(Intent.EXTRA_MIME_TYPES,accepted);if(accepted[0].startsWith("image/"))intent.setType("image/*");}
         intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,params.getMode()==FileChooserParams.MODE_OPEN_MULTIPLE);
@@ -103,7 +107,7 @@ public class MainActivity extends Activity {
   synchronized void recordLoadError(String message){if(loadDiagnostics.length()<6000)loadDiagnostics+=message+"\n";}
   String diagnostics(){
     android.content.pm.PackageInfo engine=WebView.getCurrentWebViewPackage();
-    return "Nong Planner 0.7.0\nAndroid "+Build.VERSION.RELEASE+" / API "+Build.VERSION.SDK_INT+"\n"+Build.MANUFACTURER+" "+Build.MODEL+"\nWebView: "+(engine==null?"unknown":engine.packageName+" "+engine.versionName)+"\n"+loadDiagnostics;
+    return "Nong Planner 0.9.1\nAndroid "+Build.VERSION.RELEASE+" / API "+Build.VERSION.SDK_INT+"\n"+Build.MANUFACTURER+" "+Build.MODEL+"\nWebView: "+(engine==null?"unknown":engine.packageName+" "+engine.versionName)+"\n"+loadDiagnostics;
   }
   void showLoadFailure(String title){
     if(diagnosticsShown||isFinishing()||pageReady)return;diagnosticsShown=true;
@@ -121,7 +125,7 @@ public class MainActivity extends Activity {
     @JavascriptInterface public void request(String id,String route,String method,String raw){
       if(!trusted)return;
       workers.execute(()->{int status=200;String result;
-        try{if(raw.length()>24_000_000)throw new IOException("内容过大，请清理旧图片后重试");JSONObject data=raw.equals("null")?new JSONObject():new JSONObject(raw);result=dispatch(route,method,data).toString();}
+        try{if(raw.length()>64_000_000)throw new IOException("内容过大，请清理旧图片后重试");JSONObject data=raw.equals("null")?new JSONObject():new JSONObject(raw);result=dispatch(route,method,data).toString();}
         catch(Exception e){status=400;result=error(e instanceof SocketTimeoutException?"连接超时，请检查服务地址":e.getMessage()==null?"操作失败，请检查配置与网络":e.getMessage()).toString();}
         final String js="window.__nongNativeResult("+JSONObject.quote(id)+","+status+","+JSONObject.quote(result)+");";
         runOnUiThread(()->{if(web!=null&&trusted)web.evaluateJavascript(js,null);});
@@ -145,7 +149,70 @@ public class MainActivity extends Activity {
       try{startActivityForResult(i,11);}catch(Exception e){exportText=null;toast("无法打开系统文件保存窗口");}
     });}
   }
+  JSONObject dav(JSONObject cfg,JSONObject d)throws Exception{
+    String name=d.getString("name"),verb=d.getString("method"),address=cfg.getString("address").replaceAll("/+$","");
+    validateUrl(address);
+    if(!address.startsWith("https://")||!name.matches("nong-(v8|[a-f0-9]{64})[.]json")||!(verb.equals("GET")||verb.equals("PUT")))throw new IOException("请检查云盘 HTTPS 文件夹");
+    HttpURLConnection c=(HttpURLConnection)new URL(address+"/"+name).openConnection();
+    try{
+      c.setUseCaches(false);c.setInstanceFollowRedirects(false);c.setConnectTimeout(15000);c.setReadTimeout(30000);c.setRequestMethod(verb);
+      String auth=cfg.getString("user")+":"+cfg.getString("secret");
+      c.setRequestProperty("Authorization","Basic "+Base64.encodeToString(auth.getBytes(StandardCharsets.UTF_8),Base64.NO_WRAP));
+      if(verb.equals("GET") && name.equals("nong-v8.json") && !d.optString("etag").isEmpty()){
+        c.setRequestProperty("If-None-Match",d.getString("etag"));
+      }
+      if(verb.equals("PUT")){
+        String tag=d.getString("etag");if(tag.isEmpty())throw new IOException("缺少版本");
+        c.setRequestProperty(tag.equals("*")?"If-None-Match":"If-Match",tag);
+        c.setRequestProperty("Content-Type","application/octet-stream");c.setDoOutput(true);
+        try(OutputStream out=c.getOutputStream()){out.write(d.getString("text").getBytes(StandardCharsets.UTF_8));}
+      }
+      int status=c.getResponseCode();
+      if(status==401||status==403)throw new IOException("云盘授权失败，请检查应用密码");
+      String text="";
+      if(status==200&&verb.equals("GET"))try(InputStream in=c.getInputStream()){text=read(in);}
+      return new JSONObject().put("status",status).put("etag",c.getHeaderField("ETag")).put("text",text);
+    }finally{c.disconnect();}
+  }
+  JSONObject deviceRequest(JSONObject d)throws Exception{
+    String op=d.getString("op");
+    switch(op){
+      case "put":case "get":{
+        String k=d.getString("key");
+        if(!k.matches("vault|journal|blob-[a-f0-9]{64}|backup-[a-f0-9-]{36}"))throw new IOException("文件名错误");
+        File f=new File(getFilesDir(),k+".json");
+        if(op.equals("get")){
+          if(!f.isFile())return new JSONObject().put("value",JSONObject.NULL);
+          try(FileInputStream in=new FileInputStream(f)){return new JSONObject(read(in));}
+        }
+        if(d.isNull("value")){if(f.exists()&&!f.delete())throw new IOException("无法清理旧快照");break;}
+        File tmp=new File(getFilesDir(),k+".tmp");
+        try(FileOutputStream out=new FileOutputStream(tmp)){out.write(new JSONObject().put("value",d.get("value")).toString().getBytes(StandardCharsets.UTF_8));out.getFD().sync();}
+        if(!tmp.renameTo(f))throw new IOException("无法保存快照");break;
+      }
+      case "dav":return dav(new JSONObject(secret("dav")),d);
+      case "link":{
+        int status=dav(d,new JSONObject().put("method","GET").put("name","nong-v8.json")).getInt("status");
+        if(status!=200&&status!=404)throw new IOException("无法连接 WebDAV "+status);
+        putSecret("dav",d.toString());break;
+      }
+      case "unlink":prefs.edit().remove("dav").commit();break;
+      case "release":return http("https://api.github.com/repos/lexie825828/NONG_planner/releases/latest","GET",null,"");
+      case "redeem":{
+        String address=d.getString("address");validateUrl(address);
+        JSONObject r=http(address+"/api/redeem","POST",new JSONObject().put("nonce",d.getString("nonce")).put("name","Android").put("pin",d.getString("pin")),"");
+        if(!r.has("token"))throw new IOException("确认码错误或二维码已失效");
+        putSecret("remoteToken",r.getString("token"));prefs.edit().putString("remote",address).putBoolean("pairPending",true).commit();break;
+      }
+      case "resolved":prefs.edit().putBoolean("pairPending",false).commit();break;
+      case "pending":return new JSONObject().put("pending",prefs.getBoolean("pairPending",false));
+      default:throw new IOException("未知设备操作");
+    }
+    return new JSONObject().put("ok",true);
+  }
+
   JSONObject dispatch(String route,String method,JSONObject data)throws Exception{
+    if(route.equals("/api/device"))return deviceRequest(data);
     if(!Arrays.asList("/api/bootstrap","/api/state","/api/settings","/api/coach").contains(route))throw new IOException("不支持的操作");
     if(route.equals("/api/bootstrap"))return new JSONObject().put("token",prefs.getString("token",""));
     String remote=prefs.getString("remote","");
@@ -180,11 +247,11 @@ public class MainActivity extends Activity {
     JSONObject state=new JSONObject();for(String k:COLLECTIONS)state.put(k,new JSONArray());return new JSONObject().put("revision",0).put("state",state);
   }
   void writeState(JSONObject value)throws Exception{File file=new File(getFilesDir(),"planner.json"),tmp=new File(getFilesDir(),"planner.tmp");try(FileOutputStream out=new FileOutputStream(tmp)){out.write(value.toString().getBytes(StandardCharsets.UTF_8));out.getFD().sync();}if(!tmp.renameTo(file))throw new IOException("本机文件保存失败");}
-  static String read(InputStream in)throws IOException{ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] buffer=new byte[8192];int n;while((n=in.read(buffer))!=-1){out.write(buffer,0,n);if(out.size()>24_000_000)throw new IOException("响应内容过大");}return out.toString("UTF-8");}
+  static String read(InputStream in)throws IOException{ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] buffer=new byte[8192];int n;while((n=in.read(buffer))!=-1){out.write(buffer,0,n);if(out.size()>64_000_000)throw new IOException("响应内容过大");}return out.toString("UTF-8");}
   JSONObject http(String endpoint,String method,JSONObject data,String key)throws Exception{return http(endpoint,method,data,key,"");}
   JSONObject http(String endpoint,String method,JSONObject data,String key,String session)throws Exception{
     validateUrl(endpoint);HttpURLConnection connection=(HttpURLConnection)new URL(endpoint).openConnection();
-    try{connection.setInstanceFollowRedirects(false);connection.setConnectTimeout(15000);connection.setReadTimeout(90000);connection.setRequestMethod(method);connection.setRequestProperty("Accept","application/json");connection.setRequestProperty("User-Agent","NongPlanner/0.7.0");if(!session.isEmpty())connection.setRequestProperty("x-opencode-session",session.replaceAll("[^a-zA-Z0-9_.:-]","_"));if(!key.isEmpty())connection.setRequestProperty("Authorization","Bearer "+key);
+    try{connection.setInstanceFollowRedirects(false);connection.setConnectTimeout(15000);connection.setReadTimeout(90000);connection.setRequestMethod(method);connection.setRequestProperty("Accept","application/json");connection.setRequestProperty("User-Agent","NongPlanner/0.9.1");if(!session.isEmpty())connection.setRequestProperty("x-opencode-session",session.replaceAll("[^a-zA-Z0-9_.:-]","_"));if(!key.isEmpty())connection.setRequestProperty("Authorization","Bearer "+key);
       if(data!=null){connection.setDoOutput(true);connection.setRequestProperty("Content-Type","application/json; charset=utf-8");try(OutputStream out=connection.getOutputStream()){out.write(data.toString().getBytes(StandardCharsets.UTF_8));}}
       int code=connection.getResponseCode();if(code<200||code>=300){String detail="服务返回 "+code+"，请检查地址、密钥、模型与服务是否开启";if(connection.getErrorStream()!=null)try(InputStream in=connection.getErrorStream()){JSONObject err=new JSONObject(read(in));detail=err.optString("message",err.optString("error",detail));}catch(Exception ignored){}return new JSONObject().put("nativeStatus",code>=400?code:502).put("error",detail);}
       try(InputStream in=connection.getInputStream()){return new JSONObject(read(in));}
@@ -204,7 +271,7 @@ public class MainActivity extends Activity {
     EditText url=new EditText(this);url.setSingleLine(true);url.setHint("电脑或服务器地址（留空为本地）");url.setInputType(17);url.setText(prefs.getString("remote",""));layout.addView(url);
     EditText token=new EditText(this);token.setSingleLine(true);token.setHint("电脑设置中的配对密钥");token.setInputType(129);layout.addView(token);
     AlertDialog dialog=new AlertDialog.Builder(this).setTitle("连接电脑同步 / 手机本地").setView(layout).setNegativeButton("取消",null).setPositiveButton("保存连接",null).create();
-    dialog.setOnShowListener(d->dialog.getButton(-1).setOnClickListener(v->{try{String target=url.getText().toString().trim().replaceAll("/+$","");if(!target.isEmpty())validateUrl(target);String secret=token.getText().toString().trim();if(!target.isEmpty()&&secret.isEmpty()){if(!target.equals(prefs.getString("remote","")))throw new IOException("请填写配对密钥");secret=secret("remoteToken");}putSecret("remoteToken",secret);prefs.edit().putString("remote",target).apply();web.evaluateJavascript("window.dispatchEvent(new Event('nong-server-changed'))",null);dialog.dismiss();}catch(Exception e){toast(e.getMessage());}}));dialog.show();
+    dialog.setOnShowListener(d->dialog.getButton(-1).setOnClickListener(v->{try{String target=url.getText().toString().trim().replaceAll("/+$","");if(!target.isEmpty())validateUrl(target);String secret=token.getText().toString().trim();if(!target.isEmpty()&&secret.isEmpty()){if(!target.equals(prefs.getString("remote","")))throw new IOException("请填写配对密钥");secret=secret("remoteToken");}putSecret("remoteToken",secret);prefs.edit().putString("remote",target).putBoolean("pairPending",true).commit();web.evaluateJavascript("window.dispatchEvent(new Event('nong-server-changed'))",null);dialog.dismiss();}catch(Exception e){toast(e.getMessage());}}));dialog.show();
   }
   boolean wantsReview(){return "review".equals(getIntent().getStringExtra("nong_action"))||"com.nongplanner.OPEN_REVIEW".equals(getIntent().getAction());}
   void deliverLaunchAction(){if(web==null||!trusted||!pageReady||!activityResumed||dispatchingLaunch||!wantsReview())return;dispatchingLaunch=true;web.evaluateJavascript("(()=>{window.dispatchEvent(new Event('nong-open-review'));return true;})()",result->{dispatchingLaunch=false;if("true".equals(result)){getIntent().removeExtra("nong_action");getIntent().setAction(Intent.ACTION_MAIN);}});}
@@ -212,6 +279,14 @@ public class MainActivity extends Activity {
   void deviceReady(){if(web!=null&&trusted)web.evaluateJavascript("window.dispatchEvent(new Event('nong-device-ready'))",null);}
   @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] grants){super.onRequestPermissionsResult(request,permissions,grants);boolean ok=grants.length>0;for(int grant:grants)if(grant!=android.content.pm.PackageManager.PERMISSION_GRANTED)ok=false;if(request==21){prefs.edit().putBoolean("calendarEnabled",ok).apply();toast(ok?"自动日历已开启":"未获日历权限，可在设置中重新开启");}if(request==22){prefs.edit().putBoolean("habitNotifications",ok).apply();toast(ok?"循环习惯通知已开启":"通知权限未开启，仍会在计划本内提醒");DevicePlanner.schedule(this);}if(request==23){toast(ok?"复盘通知已开启":"通知权限未开启，可在系统设置中允许");ReviewReminders.schedule(this);}if(ok)deviceReady();}
   @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);
+    if(request==12&&picker!=null){
+      picker.onReceiveValue(null);picker=null;
+      if(result==RESULT_OK&&data!=null&&data.getExtras()!=null&&data.getExtras().get("data") instanceof android.graphics.Bitmap){
+        ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+        ((android.graphics.Bitmap)data.getExtras().get("data")).compress(android.graphics.Bitmap.CompressFormat.PNG,100,bytes);
+        if(trusted)web.evaluateJavascript("window.dispatchEvent(new CustomEvent('nong-scan',{detail:'data:image/png;base64,"+Base64.encodeToString(bytes.toByteArray(),Base64.NO_WRAP)+"'}))",null);
+      }else toast("可选择二维码照片或手动连接");
+    }
     if(request==10&&picker!=null){Uri[] uris=null;if(result==RESULT_OK&&data!=null){if(data.getClipData()!=null){uris=new Uri[data.getClipData().getItemCount()];for(int i=0;i<uris.length;i++)uris[i]=data.getClipData().getItemAt(i).getUri();}else if(data.getData()!=null)uris=new Uri[]{data.getData()};}picker.onReceiveValue(uris);picker=null;}
     if(request==11){final String content=exportText;exportText=null;if(result==RESULT_OK&&data!=null&&data.getData()!=null&&content!=null){Uri uri=data.getData();workers.execute(()->{try(OutputStream out=getContentResolver().openOutputStream(uri)){if(out==null)throw new IOException();out.write(content.getBytes(StandardCharsets.UTF_8));toast("文件已保存");}catch(Exception e){toast("文件保存失败，请重新导出");}});}}
   }

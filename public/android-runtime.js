@@ -4,14 +4,14 @@ import {migrateState} from './chat-core.js';
 import {calendar} from './calendar.js';
 // Native requests stay on the packaged, trusted origin; credentials remain native.
 if(window.NongAndroid){
- document.body.classList.add('native-android');
+ document.body.classList.add(window.NongIOS?'native-ios':'native-android');
  const pending=new Map();
  window.__nongNativeResult=(id,status,body)=>{const p=pending.get(id);if(!p)return;clearTimeout(p.timer);pending.delete(id);try{const parsed=JSON.parse(body);if(Number.isInteger(parsed.nativeStatus)&&parsed.nativeStatus>=400&&parsed.nativeStatus<=599)status=parsed.nativeStatus;}catch{}p.resolve(new Response(body,{status,headers:{'Content-Type':'application/json'}}));};
  const request=(path,method='GET',data=null)=>new Promise((resolve,reject)=>{const id=crypto.randomUUID();const timer=setTimeout(()=>{pending.delete(id);reject(Error('连接超时，请检查网络或电脑服务地址'));},100000);pending.set(id,{resolve,reject,timer});window.NongAndroid.request(id,path,method,JSON.stringify(data));});
  const originalFetch=window.fetch.bind(window);
  window.fetch=async(input,options={})=>{
-  const url=new URL(typeof input==='string'?input:input.url,location.href);
-  if(url.origin!==location.origin||(!url.pathname.startsWith('/api/')&&url.pathname!=='/calendar.ics'))return originalFetch(input,options);
+  const url=new URL(typeof input==='string'?input:input.url,window.NongIOS?'https://nong.local/':location.href);
+  if(url.origin!==(window.NongIOS?'https://nong.local':location.origin)||(!url.pathname.startsWith('/api/')&&url.pathname!=='/calendar.ics'))return originalFetch(input,options);
   const data=options.body?JSON.parse(options.body):null;
   if(url.pathname==='/calendar.ics'){const response=await request('/api/state');if(!response.ok)return response;return new Response(calendar((await response.json()).state),{headers:{'Content-Type':'text/calendar'}});}
   if(url.pathname==='/api/coach'){
