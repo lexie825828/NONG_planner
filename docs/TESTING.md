@@ -1,6 +1,15 @@
 # 测试与验证
 
-当前版本：0.7.0，原始更新于2026-10-26，2026-12-08上传。原始测试共39项核心回归，并完成浏览器与Android 16虚拟手机验证；本次上传重新执行核心回归。
+## v0.9.1 · 发布校验
+
+- 2027-01-01 在待发布目录运行 51 项核心回归测试，全部通过。WebKit 离线包通过 42 项布局检查，另验证听写草稿、模拟 WebDAV 限流、手写文字确认和局域网同步。
+- Android 原始验收使用 Android 16（API 36）模拟器，覆盖 0.9.0 升级、本地备份、模拟云盘进度与限流、正式包安装和冷启动。发布前再次验证 APK v2/v3 签名及与 v0.7.0 相同的证书。27 个 Web 文件与构建时的本机源码逐字节一致。后续共享前端为 iPad 更新了三个文件，复查原 APK 请使用下方 Android 源码提交，注意 Git 会规范化换行符。
+- iPad Pro 11 英寸 M4 模拟器验证独立 App 与 Playgrounds 工程的启动、保存、重启和预览。另用触控自动化测试拖动、点按、撤销和重做。压力与语音使用模拟输入，未验证实体 Apple Pencil 手感与麦克风识别准确率。发布工程与通过模拟器测试的源码一致。
+- 复跑 WebKit 检查请先创建 tmp 目录，安装 Playwright 及 WebKit 浏览器，设置环境变量 EMBEDDED=1，依次执行 node tests/ios-webkit.mjs 和 node tests/ink-webkit.mjs。模拟器测试请使用独立的 GitHub 托管 macOS 环境。
+
+[Android 构建时源码](https://github.com/lexie825828/NONG_planner/tree/c5ee92645bd8e9cae02cbde1caae6f3aa58ed23f) · [iPad 构建时源码](https://github.com/lexie825828/NONG_planner/tree/1d71216cce36788b653d9bb10db6dda87ea848da/ios) · [iPad 模拟器测试](https://github.com/lexie825828/NONG_planner/actions/runs/52238821078)
+
+## 旧版验证范围
 
 实际 Android 测试在 Windows 本机 Android Emulator 37.2.12、Android 16 / API 36、AOSP WebView 133 上完成。覆盖原生存储、图片选择、文件导出、离线重开、系统日历、循环通知、AI 草稿确认、格式补全与旧回复恢复、周计划滚动保持和主题重启保留。正式 APK 覆盖安装后，导出记录与升级前完整数据逐项比较相同，未开启调试标记。OPPO ColorOS / Google WebView 155 环境未直接复测。
 

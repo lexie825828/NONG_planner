@@ -4,7 +4,17 @@
 
 **感谢 B 站 UP 主 ElenaLin_青青的计划本创作与启发。** 本项目是独立开发的软件实现，与 UP 主无隶属或官方合作关系。原计划本 PDF、版面与作者素材未随项目分发；MIT 许可证适用于本项目代码，不授予第三方计划本素材的使用权。
 
-[下载 Android 最新版](https://github.com/lexie825828/NONG_planner/releases/latest) · [历史版本](https://github.com/lexie825828/NONG_planner/releases) · [更新记录](CHANGELOG.md) · [Android 使用与构建](android/README.md) · [测试说明](docs/TESTING.md)
+## v0.9.1 · Android 与 iPad
+
+[Android 正式 APK](https://github.com/lexie825828/NONG_planner/releases/download/v0.9.1/Nong-Planner-0.9.1.apk) · [iPad 未签名 IPA](https://github.com/lexie825828/NONG_planner/releases/download/v0.9.1/Nong-Planner-0.9.1-build6-unsigned.ipa) · [Swift Playgrounds 工程](https://github.com/lexie825828/NONG_planner/releases/download/v0.9.1/Nong-Planner-0.9.1-build6-iPad-Playground.zip) · [SHA-256 校验](https://github.com/lexie825828/NONG_planner/releases/download/v0.9.1/SHA256SUMS.txt)
+
+2026 年 12 月 28 日构建，2027 年 1 月 1 日发布。[完整更新记录](CHANGELOG.md) · [历史版本](https://github.com/lexie825828/NONG_planner/releases) · [Android 指南](android/README.md) · [iPad 指南](ios/README.md) · [测试说明](docs/TESTING.md)
+
+- **两端同步** 支持个人 WebDAV 云盘、局域网扫码配对、逐条处理冲突、自动备份与回收站。复用已核对的记录，显示同步进度和等待时间。
+- **Android** 正式包沿用旧版签名，支持查看 iPad 手写整理后确认保存的文字。
+- **iPad 构建 6** 增加本机手写本、日周计划纸、圆头钢笔、双指撤销、擦完回笔、文字识别、PDF 导出和聊天普通话听写。IPA 需自行签名，使用 Swift Playgrounds 请下载工程 ZIP。
+
+**升级前请先备份。** iPad 请分别导出普通计划和手写备份。原始笔迹仅保存在 iPad，云同步和普通备份不含笔迹。保留旧应用或旧工程，确认数据齐全后再清理。
 
 ## v0.7.0 · 20261026 更新，20261208 上传
 
@@ -47,13 +57,13 @@
 | --- | --- |
 | Android 8.0+ | 独立 APK，本地保存，可直接连接模型；需要现代 Android System WebView |
 | Windows | Node.js 本机服务 + Edge / Chrome，可作为 PWA 安装 |
-| iPad | 浏览器 / PWA，连接运行中的个人服务；跨设备安装建议 HTTPS |
+| iPadOS 17+ | 原生 App、Swift Playgrounds 工程或浏览器访问个人服务 |
 
-目前没有独立 Windows EXE 或原生 iPad 安装包。Android 默认独立运行，不需要一直开着电脑。
+Android 和 iPad 原生版均可独立使用。选择局域网个人服务时需保持电脑服务运行。
 
 ## Android 安装
 
-1. 从 [Releases](https://github.com/lexie825828/NONG_planner/releases/latest) 下载正式版 `Nong-Planner-0.7.0.apk`。
+1. 从 [Releases](https://github.com/lexie825828/NONG_planner/releases/latest) 下载正式版 `Nong-Planner-0.9.1.apk`。
 2. 在手机文件管理器中打开，按系统提示允许安装。
 3. 从旧版升级请直接覆盖安装，不要先卸载。升级前可在设置中导出备份。
 4. 需要日历或循环通知时，在设置中开启并授权；在系统日历中勾选“Nong Planner”日历。
@@ -84,6 +94,9 @@ npm start
 
 ## 数据如何保存
 
+- iPad 默认在应用内保存计划、日记与手写本。导出手写备份可保留可编辑笔迹，PDF 适合阅读与打印。
+- 使用 WebDAV 时请建立专用文件夹，使用 HTTPS 和应用密码。云端数据未做端到端加密，首次合并前建议在各设备分别导出备份。
+
 - 电脑服务端：本地 `data/` 目录；浏览器离线记录使用 IndexedDB。
 - Android：应用私有目录与 WebView 本地存储；API Key 通过 Android Keystore 加密保存。
 - 聊天时，近期计划、已确认记忆、本会话摘要和消息（含所选图片）会发送给你配置的模型服务。删除会话与删除已经确认保存的计划是不同操作。
@@ -96,7 +109,7 @@ npm start
 npm test
 ```
 
-39 项核心回归测试覆盖计划确认、同步冲突、AI 格式恢复、会话隔离、日期与日历逻辑。浏览器 UI 测试需自行安装 Playwright 和浏览器，详见 [测试说明](docs/TESTING.md)。
+51 项核心回归测试覆盖计划确认、同步冲突、AI 格式恢复、会话隔离、日期与日历逻辑。浏览器 UI 测试需自行安装 Playwright 和浏览器，详见 [测试说明](docs/TESTING.md)。
 
 Android 构建脚本为 `android/build.ps1`，需要 Windows、PowerShell 7、JDK 17+、Android Build Tools 35 与 SDK Platform 35。详见 [构建说明](android/README.md)。
 
@@ -106,7 +119,7 @@ Android 构建脚本为 `android/build.ps1`，需要 Windows、PowerShell 7、JD
 
 ## 历史版本说明
 
-仓库导入了现存的 0.3.0、0.3.1、0.3.2、0.4.0、0.4.1 安装包及版本标签。**早期版本没有保留完整原始 Git 记录**：0.3.x / 0.4.0 标签下的 `public/` 从相应 APK 恢复，只包含当时的 Web 前端；没有伪造当时的完整原生与服务端源码。`main` 和 `v0.7.0` 提供当前完整可构建源码；`v0.6.0` 保留此前完整源码；`v0.4.1` 保留上次公开的完整源码。
+仓库导入了现存的 0.3.0、0.3.1、0.3.2、0.4.0、0.4.1 安装包及版本标签。**早期版本没有保留完整原始 Git 记录**：0.3.x / 0.4.0 标签下的 `public/` 从相应 APK 恢复，只包含当时的 Web 前端；没有伪造当时的完整原生与服务端源码。`main` 和 `v0.9.1` 提供本次完整源码；`v0.6.0` 保留此前完整源码；`v0.4.1` 保留上次公开的完整源码。
 
 0.3.0、0.3.1 存在已知 Android 启动问题，作为历史预发布归档，不建议日常安装。请优先使用最新稳定版。
 

@@ -118,3 +118,9 @@
  .apple-touch .sidebar .profile{min-height:56px}
  .apple-touch .sidebar .profile b{display:none}
 }
+
+.native-ios .chat-compose .between>div:has(.voice-draft){display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0}
+.native-ios .chat-compose .between .voice-draft{display:inline-flex;align-items:center;gap:4px;color:var(--red);white-space:nowrap;background:var(--surface-soft);border:1px solid var(--line);padding:8px 10px;border-radius:9px}
+.native-ios .chat-compose .between:has(.voice-draft)>.primary{flex-shrink:0}
+.native-ios .chat-compose:has(.voice-draft){container-type:inline-size}
+@container (max-width:330px){.native-ios .chat-compose .between>div:has(.voice-draft) small{display:none}}

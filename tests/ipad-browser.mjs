@@ -1,0 +1,30 @@
+import {createRequire} from 'node:module';
+import {spawn} from 'node:child_process';
+import {mkdtemp} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+const {webkit}=createRequire(import.meta.url)('playwright');
+const dir=await mkdtemp(path.join(tmpdir(),'ipad-browser-'));
+const server=spawn(process.execPath,['server.mjs'],{env:{...process.env,PORT:'24208',DATA_DIR:dir},stdio:'pipe'});
+let browser;
+try{
+await new Promise((resolve,reject)=>{server.stdout.once('data',resolve);server.once('error',reject);server.once('exit',reject)});
+browser=await webkit.launch();
+const url='http://127.0.0.1:24208';
+const ctx=await browser.newContext({viewport:{width:1032,height:1376},hasTouch:true,isMobile:true,userAgent:'Mozilla/5.0 (iPad; CPU OS 17_5 like Mac OS X) AppleWebKit/605.1.15 Version/17.5 Mobile/15E148 Safari/604.1'});
+const page=await ctx.newPage();page.setDefaultTimeout(6500);
+const errors=[];page.on('pageerror',e=>errors.push(e.message));
+await page.goto(url);await page.waitForSelector('html.apple-touch .overview-grid');
+await page.waitForFunction(()=>document.getElementById('sync-status').textContent.includes('已同步'));
+await page.tap('[data-action=add-task]');await page.fill('#modal [name=title]','跨设备同步测试');
+await page.tap('#modal .modal-actions .primary');
+await page.waitForFunction(async()=>{const r=await fetch('/api/state',{headers:{Authorization:'Bearer '+localStorage.getItem('nong-token')}});return (await r.json()).state.tasks.length===1;});
+const other=await browser.newPage({viewport:{width:1376,height:1032}});await other.goto(url);
+await other.waitForSelector('[data-toggle]');await other.click('[data-toggle]');await other.waitForSelector('.task.done');
+await page.tap('nav [data-page=settings]');await page.tap('[data-action=sync]');
+await page.tap('nav [data-page=today]');await page.waitForSelector('.task.done');
+await page.evaluate(()=>navigator.serviceWorker.ready.then(()=>true));
+await page.waitForFunction(()=>!!navigator.serviceWorker.controller);await page.waitForTimeout(250);await new Promise(r=>{server.once('exit',r);server.kill()});await page.reload();await page.waitForSelector('.task.done');
+assert.deepEqual(errors,[]);console.log('WebKit browser · iPad UI, two browser contexts, real localhost sync & offline reload passed');
+}finally{await browser?.close();server.kill();}
